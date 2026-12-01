@@ -1,0 +1,3 @@
+{"default":{"label":"Default","palette":"agents","desc":"Clean dark deck (base for all templates)"},
+"aurora":{"label":"Aurora","palette":"violet","desc":"Glass cards, glowing borders, animated aurora background, gradient titles"},
+"paper":{"label":"Paper","palette":"paper","desc":"Light editorial look with serif headings; code stays dark"}}

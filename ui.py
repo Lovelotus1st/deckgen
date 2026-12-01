@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Deck Generator UI:  python ui.py"""
+import queue, threading, webbrowser, tkinter as tk
+from pathlib import Path
+from tkinter import ttk, filedialog, messagebox, colorchooser, scrolledtext
+import build as B, pipeline as P
+
+AUTO = '(from JSON / template default)'
+MOTION = {'Smooth reveals': 'reveal', 'Full motion (slow)': 'full', 'Stills only (fast)': 'off'}
+
+class App(tk.Tk):
+    def __init__(s):
+        super().__init__(); s.title('Deck Generator'); s.minsize(700, 700); s.over = {}; s.q = queue.Queue(); s.busy = False
+        V = lambda v='': tk.StringVar(value=v)
+        s.json, s.out, s.mp4, s.tpl, s.pal = V(), V(), V(), V('default'), V(AUTO)
+        s.key, s.voice, s.model, s.scale, s.motion = V(), V(P.DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals')
+        s.open, s.dry, s.show = tk.BooleanVar(value=True), tk.BooleanVar(value=False), tk.BooleanVar(value=False)
+        f = ttk.Frame(s, padding=16); f.pack(fill='both', expand=True); f.columnconfigure(1, weight=1)
+        def row(r, label, w, btn=None, cmd=None, sticky='ew'):
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky='w', pady=4); w.grid(row=r, column=1, sticky=sticky, padx=8)
+            if btn: ttk.Button(f, text=btn, command=cmd).grid(row=r, column=2)
+        row(0, 'JSON file *', ttk.Entry(f, textvariable=s.json), 'Browse…', s.pick_json)
+        s.tbox = ttk.Combobox(f, textvariable=s.tpl, values=list(B.templates()), state='readonly'); row(1, 'Template', s.tbox)
+        s.desc = ttk.Label(f, foreground='#666'); s.desc.grid(row=2, column=1, sticky='w', padx=8)
+        s.pbox = ttk.Combobox(f, textvariable=s.pal, values=[AUTO] + list(B.palettes()), state='readonly'); row(3, 'Color palette', s.pbox, 'Reset colors', s.reset)
+        s.cv = tk.Canvas(f, height=46, highlightthickness=0); s.cv.grid(row=4, column=1, sticky='ew', padx=8)
+        ttk.Label(f, text='Click a swatch to change that color', foreground='#666').grid(row=5, column=1, sticky='w', padx=8)
+        row(6, 'Output HTML', ttk.Entry(f, textvariable=s.out), 'Save as…', lambda: s.save(s.out, '.html', 'HTML'))
+        ttk.Checkbutton(f, text='Open in browser when done', variable=s.open).grid(row=7, column=1, sticky='w', padx=8)
+        s.go = ttk.Button(f, text='Generate HTML deck', command=s.generate, state='disabled'); s.go.grid(row=8, column=1, pady=8, sticky='ew', padx=8)
+        ttk.Separator(f).grid(row=9, column=0, columnspan=3, sticky='ew', pady=8)
+        ttk.Label(f, text='Narrated MP4', font=('Segoe UI', 11, 'bold')).grid(row=10, column=0, sticky='w')
+        s.ke = ttk.Entry(f, textvariable=s.key, show='•'); row(11, 'ElevenLabs API key', s.ke)
+        ttk.Checkbutton(f, text='Show key (kept in memory only, never saved)', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•')).grid(row=12, column=1, sticky='w', padx=8)
+        row(13, 'Voice ID', ttk.Entry(f, textvariable=s.voice)); row(14, 'Model ID', ttk.Entry(f, textvariable=s.model))
+        rf = ttk.Frame(f); rf.columnconfigure((0, 1), weight=1)
+        ttk.Combobox(rf, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=8).grid(row=0, column=0, sticky='ew', padx=(0, 6))
+        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=1, sticky='ew'); row(15, 'Resolution / motion', rf)
+        ttk.Checkbutton(f, text='Dry run: silent placeholder audio, uses no credits', variable=s.dry).grid(row=16, column=1, sticky='w', padx=8)
+        row(17, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
+        s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=18, column=1, pady=8, sticky='ew', padx=8)
+        s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=19, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(19, weight=1)
+        s.msg = ttk.Label(f, text='Choose a JSON file to begin.'); s.msg.grid(row=20, column=0, columnspan=3, sticky='w')
+        for v in (s.json, s.tpl, s.pal): v.trace_add('write', lambda *_: s.changed())
+        s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw()); s.changed(); s.after(100, s.poll)
+
+    def deck(s):
+        try: return B.load_deck(s.json.get().strip())
+        except ValueError: return None
+    def pname(s): return None if s.pal.get() == AUTO else s.pal.get()
+    def colors(s): return B.resolve_colors(s.tpl.get(), s.pname(), s.deck(), s.over)[1]
+    def changed(s):
+        s.desc.config(text=B.templates()[s.tpl.get()]['desc']); ok = s.deck() is not None
+        s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
+        if ok:
+            p = Path(s.json.get().strip())
+            if not s.out.get(): s.out.set(str(p.with_suffix('.html')))
+            if not s.mp4.get(): s.mp4.set(str(p.with_suffix('.mp4')))
+        s.draw()
+    def draw(s):
+        s.cv.delete('all'); w = max(s.cv.winfo_width(), 400) / len(B.KEYS); c = s.colors()
+        for i, k in enumerate(B.KEYS):
+            s.cv.create_rectangle(i * w + 2, 2, (i + 1) * w - 2, 34, fill=c[k], outline='#888'); s.cv.create_text(i * w + w / 2, 41, text=k, font=('Segoe UI', 8))
+    def click(s, e):
+        k = B.KEYS[min(int(e.x // (max(s.cv.winfo_width(), 400) / len(B.KEYS))), len(B.KEYS) - 1)]
+        _, hx = colorchooser.askcolor(color=s.colors()[k], title='Color: ' + k)
+        if hx: s.over[k] = hx; s.draw()
+    def reset(s): s.over = {}; s.draw()
+    def pick_json(s):
+        p = filedialog.askopenfilename(filetypes=[('JSON', '*.json')])
+        if p: s.out.set(''); s.mp4.set(''); s.json.set(p)
+    def save(s, var, ext, name):
+        p = filedialog.asksaveasfilename(defaultextension=ext, filetypes=[(name, '*' + ext)])
+        if p: var.set(p)
+    def generate(s):
+        try: o = B.build(s.json.get().strip(), s.out.get().strip() or None, s.tpl.get(), s.pname(), s.over)
+        except Exception as e: messagebox.showerror('Could not generate', str(e)); return
+        s.msg.config(text='Created ' + str(o))
+        if s.open.get(): webbrowser.open(Path(o).resolve().as_uri())
+
+    # ---- narrated MP4 (runs in a worker thread; the key only lives in this process) ----
+    def make_video(s):
+        if not s.dry.get() and not s.key.get().strip(): messagebox.showerror('API key needed', 'Paste your ElevenLabs API key, or tick "Dry run".'); return
+        a = dict(json_path=s.json.get().strip(), out=s.mp4.get().strip() or None, template=s.tpl.get(), palette=s.pname(), colors=dict(s.over),
+                 api_key=s.key.get().strip() or None, voice=s.voice.get().strip() or None, model=s.model.get().strip() or None,
+                 dry_run=s.dry.get(), scale=2 if s.scale.get() == '4K' else 1, motion=MOTION[s.motion.get()])
+        s.busy = True; s.vb.config(state='disabled'); s.msg.config(text='Working…'); s.put('--- start ---')
+        threading.Thread(target=s.work, args=(a,), daemon=True).start()
+    def work(s, a):
+        try: o = P.run(log=lambda m: s.q.put(('log', m)), **a); s.q.put(('done', str(o)))
+        except Exception as e: s.q.put(('err', str(e)))
+    def put(s, m):
+        s.log.config(state='normal'); s.log.insert('end', m + '\n'); s.log.see('end'); s.log.config(state='disabled')
+    def poll(s):
+        while not s.q.empty():
+            k, m = s.q.get()
+            if k == 'log': s.put(m)
+            else:
+                s.busy = False; s.changed()
+                if k == 'done': s.put('Finished: ' + m); s.msg.config(text='Created ' + m)
+                else: s.put('ERROR: ' + m); s.msg.config(text='Failed'); messagebox.showerror('Video failed', m)
+        s.after(100, s.poll)
+
+if __name__ == '__main__':
+    try: B.check_install()
+    except SystemExit as e:
+        r = tk.Tk(); r.withdraw(); messagebox.showerror('Missing files', str(e)); raise
+    App().mainloop()

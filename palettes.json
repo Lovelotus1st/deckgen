@@ -1,0 +1,6 @@
+{"agents":{"bg":"#0a0d1a","s1":"#121832","s2":"#1a2244","ln":"#2a3560","tx":"#e9edfa","mu":"#8e9acb","cyan":"#4fd1f5","violet":"#9d8cff","amber":"#ffb454","green":"#5be3a1","red":"#ff6b8a"},
+"violet":{"bg":"#07080d","s1":"#10121b","s2":"#181b27","ln":"#262a3a","tx":"#f4f5f8","mu":"#8b90a3","cyan":"#22d3ee","violet":"#8b5cf6","amber":"#fbbf24","green":"#34d399","red":"#f87171"},
+"ocean":{"bg":"#04121c","s1":"#0a2233","s2":"#10324a","ln":"#1d4a68","tx":"#e6f4ff","mu":"#7fa6c0","cyan":"#35e0e0","violet":"#6f9bff","amber":"#ffd166","green":"#4be3a0","red":"#ff7a8a"},
+"sunset":{"bg":"#160b14","s1":"#24121f","s2":"#321a2b","ln":"#50293f","tx":"#fff1ea","mu":"#c79aa6","cyan":"#ff9e7a","violet":"#e879b9","amber":"#ffc857","green":"#8fe388","red":"#ff5d73"},
+"forest":{"bg":"#08130d","s1":"#10231a","s2":"#17332a","ln":"#28503f","tx":"#eaf7ee","mu":"#84ad98","cyan":"#5fe0c0","violet":"#a3e635","amber":"#f5c451","green":"#4ade80","red":"#fb7185"},
+"paper":{"bg":"#f6f3ec","s1":"#ffffff","s2":"#efeae0","ln":"#d9d2c3","tx":"#1d2433","mu":"#5f6b85","cyan":"#0e7fa8","violet":"#6a4fd8","amber":"#c77700","green":"#12865a","red":"#c9334f"}}

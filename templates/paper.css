@@ -1,0 +1,8 @@
+:root{color-scheme:light}
+#stage{background:var(--bg)}
+h1,h3,.hc{font-family:Georgia,"Times New Roman",serif;letter-spacing:-.02em}
+.k{text-transform:uppercase;letter-spacing:.2em;font-size:24px}
+.card,.lk,.chat,.stat,.hn,.chip,.n{box-shadow:0 2px 0 var(--ln),0 24px 48px rgba(20,30,60,.08)}
+.card{border-top-width:8px}.ide{box-shadow:0 24px 60px rgba(20,30,60,.25)}
+.bar,.tabs{background:#1a2244;color:#9aa6d6;border-color:#2a3560}.tabs .act{color:#fff;background:#0e1326}
+.hn.mid{box-shadow:0 0 0 3px var(--amber)}.dg .ed{stroke:var(--mu)}

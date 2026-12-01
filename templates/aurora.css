@@ -1,0 +1,10 @@
+#stage{background:radial-gradient(1000px 700px at 8% -10%,color-mix(in srgb,var(--violet) 38%,transparent),transparent 60%),radial-gradient(900px 700px at 100% 110%,color-mix(in srgb,var(--cyan) 28%,transparent),transparent 60%),var(--bg)}
+#stage:before{content:"";position:absolute;inset:0;z-index:0;background:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/80px 80px,linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px) 0 0/80px 80px;-webkit-mask:radial-gradient(ellipse at center,#000,transparent 72%);mask:radial-gradient(ellipse at center,#000,transparent 72%)}
+#stage:after{content:"";position:absolute;z-index:0;left:50%;top:50%;width:1100px;height:1100px;margin:-550px;border-radius:50%;background:conic-gradient(var(--violet),var(--cyan),var(--green),var(--violet));filter:blur(170px);opacity:.13;animation:spin 70s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.s{z-index:1}
+h1{background:linear-gradient(90deg,var(--tx),color-mix(in srgb,var(--tx) 50%,var(--cyan)));-webkit-background-clip:text;background-clip:text;color:transparent}
+.card,.lk,.chat,.stat,.hn,.chip{backdrop-filter:blur(14px);background:color-mix(in srgb,var(--s1) 65%,transparent);box-shadow:0 30px 80px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.07)}
+.card{border-top:1px solid var(--ln);box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent),0 0 70px color-mix(in srgb,var(--c) 15%,transparent),inset 0 1px 0 rgba(255,255,255,.07)}
+.ib{border-radius:50%}.dn{background:color-mix(in srgb,var(--c) 10%,var(--s1))}
+.hn.mid,.stat{box-shadow:0 0 90px color-mix(in srgb,var(--amber) 25%,transparent)}
