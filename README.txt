@@ -13,7 +13,9 @@ USE
           CLI: --motion reveal|full|off   Expect roughly 3-4 minutes of rendering per 8 minutes of video in reveal mode.
   CLI: python pipeline.py agents.json -t aurora --dry-run      (add --scale 2 for 4K)
        ELEVENLABS_API_KEY=... python pipeline.py agents.json   (PowerShell: $env:ELEVENLABS_API_KEY="...")
-OUTPUT  <name>_build/ holds deck.html, audio/ (one mp3 per step + manifest), frames/ (PNG per step), clips/, plan.json.
-  Re-runs reuse cached audio when the voice text, voice and model are unchanged.
+OUTPUT  output/ holds generated HTML/MP4/SRT files and per-deck build folders.
+  Each <name>_build/ contains deck.html, audio/ (one mp3 per step + manifest), frames/ (PNG per step), clips/, plan.json.
+  Re-runs reuse cached audio when the voice text, voice and model are unchanged. Narration is trimmed and given
+  terminal punctuation for TTS when needed. The final MP4 gets a matching .srt with sequential audio-timed captions.
 Add a template: templates/<name>.css + one line in templates/templates.json.  Add a palette: palettes.json.
 Claude prompt that writes the JSON + timeline: PROJECT_INSTRUCTIONS.md

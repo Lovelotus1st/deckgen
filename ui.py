@@ -54,8 +54,8 @@ class App(tk.Tk):
         s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
         if ok:
             p = Path(s.json.get().strip())
-            if not s.out.get(): s.out.set(str(p.with_suffix('.html')))
-            if not s.mp4.get(): s.mp4.set(str(p.with_suffix('.mp4')))
+            if not s.out.get(): s.out.set(str(B.default_output_path(p, '.html')))
+            if not s.mp4.get(): s.mp4.set(str(B.default_output_path(p, '.mp4')))
         s.draw()
     def draw(s):
         s.cv.delete('all'); w = max(s.cv.winfo_width(), 400) / len(B.KEYS); c = s.colors()

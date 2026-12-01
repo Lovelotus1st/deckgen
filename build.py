@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """python build.py deck.json [-o out.html] [-t template] [-p palette] [-c key=#hex ...]"""
 import json, argparse, pathlib
-ROOT = pathlib.Path(__file__).parent
+ROOT = pathlib.Path(__file__).resolve().parent
+OUTPUT_DIR = ROOT / 'output'
 SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deck</title><style>\n{css}\n</style></head><body><div id="stage"></div><script>\n{js}\n</script></body></html>'
 KEYS = ['bg', 's1', 's2', 'ln', 'tx', 'mu', 'cyan', 'violet', 'amber', 'green', 'red']
 
 REQUIRED = ['core/engine.js', 'templates/default.css', 'templates/templates.json', 'palettes.json']
+
+def default_output_path(json_path, suffix):
+    return OUTPUT_DIR / (pathlib.Path(json_path).stem + suffix)
+
 def check_install():
     miss = [f for f in REQUIRED if not (ROOT / f).is_file()]
     if miss: raise SystemExit('Missing files - keep the folder structure from the zip:\n  ' + '\n  '.join(miss))
@@ -40,7 +45,8 @@ def build(json_path, out=None, template='default', palette=None, colors=None):
     css = (ROOT / 'templates/default.css').read_text(encoding='utf-8')   # base is always included
     if template != 'default': css += '\n' + (ROOT / ('templates/%s.css' % template)).read_text(encoding='utf-8')
     js = (ROOT / 'core/engine.js').read_text(encoding='utf-8').replace('/*DECK*/null', json.dumps(deck, ensure_ascii=False).replace('</', '<\\/'))
-    out = pathlib.Path(out) if out else pathlib.Path(json_path).with_suffix('.html')
+    out = pathlib.Path(out) if out else default_output_path(json_path, '.html')
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(SHELL.replace('{css}', css).replace('{js}', js), encoding='utf-8')
     return out
 

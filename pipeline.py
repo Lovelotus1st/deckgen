@@ -8,6 +8,28 @@ import build as B
 
 DEFAULT_VOICE, DEFAULT_MODEL = 'JBFqnCBsd6RMkjVDRZzb', 'eleven_multilingual_v2'   # values from ElevenLabs' docs example
 
+def prepare_tts_text(text):
+    text = text.strip()
+    if text and text[-1] not in '.!?:': text += '.'
+    return text
+
+def format_srt_timestamp(milliseconds):
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    seconds, millis = divmod(remainder, 1_000)
+    return '%02d:%02d:%02d,%03d' % (hours, minutes, seconds, millis)
+
+def build_srt(subtitles):
+    cues = []; cursor = 0
+    for text, duration in subtitles:
+        text = ' '.join(text.split())
+        if not text: continue
+        end = cursor + max(0, int(round(duration * 1000)))
+        cues.append('%d\n%s --> %s\n%s' % (
+            len(cues) + 1, format_srt_timestamp(cursor), format_srt_timestamp(end), text))
+        cursor = end
+    return '\n\n'.join(cues) + ('\n' if cues else '')
+
 def _tool(name):
     p = shutil.which(name)
     if not p: raise RuntimeError('%s not found on PATH. Install FFmpeg (Windows: winget install Gyan.FFmpeg) and reopen the terminal.' % name)
@@ -47,8 +69,9 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     fps, pad, hold = int(vid.get('fps', 30)), float(vid.get('pad', 0.5)), float(vid.get('hold', 1.5))
     motion = motion or vid.get('motion', 'reveal')
     if motion not in ('reveal', 'full', 'off'): raise RuntimeError('motion must be reveal, full or off')
-    jp = pathlib.Path(json_path); out = pathlib.Path(out) if out else jp.with_suffix('.mp4')
-    wd = jp.parent / (jp.stem + '_build'); [(wd / d).mkdir(parents=True, exist_ok=True) for d in ('audio', 'frames', 'clips')]
+    jp = pathlib.Path(json_path); out = pathlib.Path(out) if out else B.default_output_path(jp, '.mp4')
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wd = B.OUTPUT_DIR / (jp.stem + '_build'); [(wd / d).mkdir(parents=True, exist_ok=True) for d in ('audio', 'frames', 'clips')]
     log('Building deck HTML…'); html = B.build(jp, wd / 'deck.html', template, palette, colors)
     mf_path = wd / 'audio' / 'manifest.json'; mf = json.loads(mf_path.read_text()) if mf_path.is_file() else {}
     with sync_playwright() as pw:
@@ -61,20 +84,21 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
         voiced = sum(1 for p in plan if p['voice'].strip())
         log('Plan: %d states, %d with narration%s' % (len(plan), voiced, ' (dry run: silent placeholder audio)' if dry_run else ''))
         if not voiced: log('⚠ No "voice" text found: add a "timeline" to the JSON for narration.')
-        clips = []; gt = 0.0
+        clips = []; subtitles = []; gt = 0.0
         for n, p in enumerate(plan, 1):
-            name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1); text = p['voice'].strip(); audio = None; dur = float(p['hold'] or hold)
+            name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1); narration = p['voice'].strip(); text = prepare_tts_text(narration); audio = None; dur = float(p['hold'] or hold)
             if text:
                 audio = wd / 'audio' / (name + '.mp3')
                 h = hashlib.sha1(json.dumps([voice, model, text, nar.get('voice_settings'), dry_run]).encode()).hexdigest()
-                if mf.get(name, {}).get('hash') == h and audio.is_file(): d = mf[name]['duration']; log('[%d/%d] %s audio cached' % (n, len(plan), name))
+                if mf.get(name, {}).get('hash') == h and audio.is_file(): log('[%d/%d] %s audio cached' % (n, len(plan), name))
                 else:
                     if dry_run:
-                        d = max(1.0, len(text.split()) / 2.5); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '%.2f' % d, '-c:a', 'libmp3lame', str(audio)])
+                        estimate = max(1.0, len(text.split()) / 2.5); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '%.2f' % estimate, '-c:a', 'libmp3lame', str(audio)])
                     else:
                         log('[%d/%d] %s narrating…' % (n, len(plan), name)); tts(text, key, voice, model, audio, nar.get('voice_settings'), nar.get('language_code'))
-                    d = float(_run([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(audio)]).strip())
-                    mf[name] = {'hash': h, 'duration': d}; mf_path.write_text(json.dumps(mf, indent=1))
+                d = float(_run([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(audio)]).strip())
+                mf[name] = {'hash': h, 'duration': d}; mf_path.write_text(json.dumps(mf, indent=1))
+                subtitles.append((narration, d))
                 dur = max(d + pad, float(p['hold'] or 0))
             page.evaluate('([i,j])=>deck.showStep(i,j)', [p['slideIndex'], p['step']]); page.evaluate('document.fonts.ready')
             img = wd / 'frames' / (name + '.png'); seq = None; size = '%d:%d' % (1920 * scale, 1080 * scale)
@@ -98,6 +122,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     (wd / 'plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False))
     lst = wd / 'clips.txt'; lst.write_text(''.join("file 'clips/%s'\n" % c.name for c in clips))
     log('Assembling MP4…'); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', str(out)])
+    out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
     log('Done: %s' % out); return out
 
 if __name__ == '__main__':
