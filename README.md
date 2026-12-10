@@ -19,3 +19,5 @@ OUTPUT  output/ holds generated HTML/MP4/SRT files and per-deck build folders.
   terminal punctuation for TTS when needed. The final MP4 gets a matching .srt with sequential audio-timed captions.
 Add a template: templates/<name>.css + one line in templates/templates.json.  Add a palette: palettes.json.
 Claude prompt that writes the JSON + timeline: PROJECT_INSTRUCTIONS.md
+
+https://www.google.com/search?smstk=ChhWVWJPWWNBWGgxQkdyT3hJejE1RW5Tdz0QARgAKAA%3D&smstidx=9&q=github+how+to+make+private+repository+public&udm=50&csuir=1&aep=34&kgs=f6e65238a65110cc&shem=agpl,aiolsbe,asdpe,asple,epsd1,esd2e,rimspwouoe,sdpie&shndl=37&shmd=H4sIAAAAAAAA_3VRO04DMRBVEAWiQaKkGlGikCUNBeIKnGE1aw_2KF6PZc9mQ5eCQ3AUzsCpsEOAAtFY_rzfPJ-_np6_nTjeEowEKcuYFFRgShaVQD1BpiQws3oYpC5kHd2qFsBoYSMbyQJYT4BBKUfUplUVKNAWIwQcyhJKVSAwEcF4kULAESaG2bPxB7ty8IoNhaGiPVYVmyVZmSM8S4ZnmhuZzUH9KNMeMIRqwCMHzO1p2zBsm8VvhiU84eZnQBOoYoep7iQaLrSE7woqS2mnMAQxm6tHr5rKQ9fN87xyRet0ZmVk7EoVMP626UmHPPbFY6Ze_TQOETmsUnTXl99sJ-ICrZC7m6WrTU4DeJlb2PErFW9b263pwir5BdI0BDa7_cV-8X72sej_y8EjOirdkOtvcHRHJ9e7jJYparfe_bnrKz9azLZf39_Z1KJ-AqZoYfkHAgAA&shmds=v1_Ac3VAozAPAxBdflT6jgc1GxCSavdSQDcoYTEowfbRIF2L3Sq7Q&source=sh/x/aim/m1/1
