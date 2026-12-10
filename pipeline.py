@@ -3,10 +3,24 @@
   python pipeline.py deck.json [-o final.mp4] [-t template] [-p palette] [--dry-run] [--scale 1|2]
 Needs: ffmpeg + ffprobe on PATH, `pip install playwright` + `playwright install chromium`.
 ElevenLabs key: env ELEVENLABS_API_KEY, the UI field, or a prompt. It is never written to disk."""
-import argparse, getpass, hashlib, json, os, pathlib, shutil, subprocess, sys, urllib.error, urllib.request
+import argparse, asyncio, getpass, hashlib, json, os, pathlib, shutil, subprocess, sys, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 import build as B
 
 DEFAULT_VOICE, DEFAULT_MODEL = 'JBFqnCBsd6RMkjVDRZzb', 'eleven_multilingual_v2'   # values from ElevenLabs' docs example
+EDGE_DEFAULT_VOICE = 'en-US-AndrewNeural'
+SUPPORTED_TTS_PROVIDERS = ('edge', 'elevenlabs')
+
+def validate_tts_provider(provider):
+    provider = (provider or 'edge').strip().lower()
+    if provider not in SUPPORTED_TTS_PROVIDERS:
+        raise RuntimeError('Unsupported TTS provider %r. Choose edge or elevenlabs.' % provider)
+    return provider
+
+def tts_cache_hash(provider, voice, model, text, voice_settings, dry_run):
+    return hashlib.sha1(json.dumps([
+        provider, voice, model if provider == 'elevenlabs' else '', text, voice_settings, dry_run
+    ]).encode()).hexdigest()
 
 def prepare_tts_text(text):
     text = text.strip()
@@ -54,18 +68,43 @@ def tts(text, key, voice, model, path, vs=None, lang=None):
     except urllib.error.HTTPError as e:
         raise RuntimeError('ElevenLabs error %s: %s' % (e.code, e.read().decode('utf8', 'ignore')[:400]))
 
+def edge_tts(text, voice, path):
+    try:
+        import edge_tts
+    except ImportError:
+        raise RuntimeError('Edge TTS missing. Run: pip install edge-tts')
+    async def synthesize():
+        communicate = edge_tts.Communicate(text=text, voice=voice)
+        await communicate.save(str(path))
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(synthesize())
+        else:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(asyncio.run, synthesize()).result()
+    except Exception as e:
+        raise RuntimeError('Edge TTS synthesis failed: %s' % str(e))
+
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
-        dry_run=False, scale=1, motion=None, log=print):
+        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge'):
+    tts_provider = validate_tts_provider(tts_provider)
     ffmpeg, ffprobe = _tool('ffmpeg'), _tool('ffprobe')
     try: from playwright.sync_api import sync_playwright
     except ImportError: raise RuntimeError('Playwright missing. Run:  pip install playwright   then   playwright install chromium')
     deck = B.load_deck(json_path); S = deck.get('settings', {}); nar = S.get('narration', {}); vid = S.get('video', {})
-    voice = voice or nar.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
-    model = model or nar.get('model_id') or DEFAULT_MODEL
-    key = api_key or os.environ.get('ELEVENLABS_API_KEY')
-    if not key and not dry_run:
-        if sys.stdin and sys.stdin.isatty(): key = getpass.getpass('ElevenLabs API key (kept in memory only): ')
-        if not key: raise RuntimeError('No ElevenLabs API key. Paste it in the UI, set ELEVENLABS_API_KEY, or use --dry-run.')
+    if tts_provider == 'elevenlabs':
+        voice = voice or nar.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
+        model = model or nar.get('model_id') or DEFAULT_MODEL
+        key = api_key or os.environ.get('ELEVENLABS_API_KEY')
+        if not key and not dry_run:
+            if sys.stdin and sys.stdin.isatty(): key = getpass.getpass('ElevenLabs API key (kept in memory only): ')
+            if not key: raise RuntimeError('No ElevenLabs API key. Paste it in the UI, set ELEVENLABS_API_KEY, or use --dry-run.')
+    else:
+        voice = voice or nar.get('edge_voice_id') or os.environ.get('EDGE_TTS_VOICE') or EDGE_DEFAULT_VOICE
+        model = model or ''
+        key = api_key or None
     fps, pad, hold = int(vid.get('fps', 30)), float(vid.get('pad', 0.5)), float(vid.get('hold', 1.5))
     motion = motion or vid.get('motion', 'reveal')
     if motion not in ('reveal', 'full', 'off'): raise RuntimeError('motion must be reveal, full or off')
@@ -89,13 +128,17 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
             name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1); narration = p['voice'].strip(); text = prepare_tts_text(narration); audio = None; dur = float(p['hold'] or hold)
             if text:
                 audio = wd / 'audio' / (name + '.mp3')
-                h = hashlib.sha1(json.dumps([voice, model, text, nar.get('voice_settings'), dry_run]).encode()).hexdigest()
+                h = tts_cache_hash(tts_provider, voice, model, text, nar.get('voice_settings'), dry_run)
                 if mf.get(name, {}).get('hash') == h and audio.is_file(): log('[%d/%d] %s audio cached' % (n, len(plan), name))
                 else:
                     if dry_run:
                         estimate = max(1.0, len(text.split()) / 2.5); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '%.2f' % estimate, '-c:a', 'libmp3lame', str(audio)])
                     else:
-                        log('[%d/%d] %s narrating…' % (n, len(plan), name)); tts(text, key, voice, model, audio, nar.get('voice_settings'), nar.get('language_code'))
+                        log('[%d/%d] %s narrating…' % (n, len(plan), name))
+                        if tts_provider == 'elevenlabs':
+                            tts(text, key, voice, model, audio, nar.get('voice_settings'), nar.get('language_code'))
+                        else:
+                            edge_tts(text, voice, audio)
                 d = float(_run([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(audio)]).strip())
                 mf[name] = {'hash': h, 'duration': d}; mf_path.write_text(json.dumps(mf, indent=1))
                 subtitles.append((narration, d))
@@ -127,7 +170,8 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('json'); a.add_argument('-o'); a.add_argument('-t', default='default'); a.add_argument('-p')
-    a.add_argument('-c', nargs='*', default=[]); a.add_argument('--voice'); a.add_argument('--model'); a.add_argument('--scale', type=int, default=1, choices=[1, 2]); a.add_argument('--motion', choices=['reveal', 'full', 'off'], help='reveal=animate each reveal (default), full=animate the whole step, off=stills')
+    a.add_argument('-c', nargs='*', default=[]); a.add_argument('--voice'); a.add_argument('--model'); a.add_argument('--tts', choices=['edge', 'elevenlabs'], default='edge', help='TTS provider (default: edge)')
+    a.add_argument('--scale', type=int, default=1, choices=[1, 2]); a.add_argument('--motion', choices=['reveal', 'full', 'off'], help='reveal=animate each reveal (default), full=animate the whole step, off=stills')
     a.add_argument('--dry-run', action='store_true', help='silent placeholder audio, no ElevenLabs credits used'); x = a.parse_args(); B.check_install()
-    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion)
+    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts)
     except RuntimeError as e: sys.exit('ERROR: ' + str(e))

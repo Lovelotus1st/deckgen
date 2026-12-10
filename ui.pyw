@@ -13,12 +13,14 @@ class App(tk.Tk):
         super().__init__(); s.title('Deck Generator'); s.minsize(700, 700); s.over = {}; s.q = queue.Queue(); s.busy = False
         V = lambda v='': tk.StringVar(value=v)
         s.json, s.out, s.mp4, s.tpl, s.pal = V(), V(), V(), V('default'), V(AUTO)
-        s.key, s.voice, s.model, s.scale, s.motion = V(), V(P.DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals')
+        s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion = V(), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals')
+        s.tts_provider = V('Edge TTS')
         s.open, s.dry, s.show = tk.BooleanVar(value=True), tk.BooleanVar(value=False), tk.BooleanVar(value=False)
         f = ttk.Frame(s, padding=16); f.pack(fill='both', expand=True); f.columnconfigure(1, weight=1)
         def row(r, label, w, btn=None, cmd=None, sticky='ew'):
-            ttk.Label(f, text=label).grid(row=r, column=0, sticky='w', pady=4); w.grid(row=r, column=1, sticky=sticky, padx=8)
+            lab = ttk.Label(f, text=label); lab.grid(row=r, column=0, sticky='w', pady=4); w.grid(row=r, column=1, sticky=sticky, padx=8)
             if btn: ttk.Button(f, text=btn, command=cmd).grid(row=r, column=2)
+            return lab
         row(0, 'JSON file *', ttk.Entry(f, textvariable=s.json), 'Browse…', s.pick_json)
         s.tbox = ttk.Combobox(f, textvariable=s.tpl, values=list(B.templates()), state='readonly'); row(1, 'Template', s.tbox)
         s.desc = ttk.Label(f, foreground='#666'); s.desc.grid(row=2, column=1, sticky='w', padx=8)
@@ -30,19 +32,52 @@ class App(tk.Tk):
         s.go = ttk.Button(f, text='Generate HTML deck', command=s.generate, state='disabled'); s.go.grid(row=8, column=1, pady=8, sticky='ew', padx=8)
         ttk.Separator(f).grid(row=9, column=0, columnspan=3, sticky='ew', pady=8)
         ttk.Label(f, text='Narrated MP4', font=('Segoe UI', 11, 'bold')).grid(row=10, column=0, sticky='w')
-        s.ke = ttk.Entry(f, textvariable=s.key, show='•'); row(11, 'ElevenLabs API key', s.ke)
-        ttk.Checkbutton(f, text='Show key (kept in memory only, never saved)', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•')).grid(row=12, column=1, sticky='w', padx=8)
-        row(13, 'Voice ID', ttk.Entry(f, textvariable=s.voice)); row(14, 'Model ID', ttk.Entry(f, textvariable=s.model))
+        s.ttsbox = ttk.Combobox(f, textvariable=s.tts_provider, values=['Edge TTS', 'ElevenLabs'], state='readonly')
+        row(11, 'TTS Engine', s.ttsbox)
+        s.edge_voice_label = ttk.Label(f, text='Edge TTS Voice')
+        s.edge_voice_box = ttk.Combobox(f, textvariable=s.edge_voice, values=[
+            'en-US-AndrewNeural', 'en-US-AriaNeural', 'en-US-GuyNeural'
+        ], state='normal')
+        s.edge_voice_label.grid(row=12, column=0, sticky='w', pady=4)
+        s.edge_voice_box.grid(row=12, column=1, sticky='ew', padx=8)
+        s.ke_label = ttk.Label(f, text='ElevenLabs API key')
+        s.ke = ttk.Entry(f, textvariable=s.key, show='•')
+        s.ke_label.grid(row=12, column=0, sticky='w', pady=4)
+        s.ke.grid(row=12, column=1, sticky='ew', padx=8)
+        s.show_key = ttk.Checkbutton(f, text='Show key (kept in memory only, never saved)', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•'))
+        s.show_key.grid(row=13, column=1, sticky='w', padx=8)
+        s.voice_label = ttk.Label(f, text='Voice ID')
+        s.voice_entry = ttk.Entry(f, textvariable=s.voice)
+        s.voice_label.grid(row=14, column=0, sticky='w', pady=4)
+        s.voice_entry.grid(row=14, column=1, sticky='ew', padx=8)
+        s.model_label = ttk.Label(f, text='Model ID')
+        s.model_entry = ttk.Entry(f, textvariable=s.model)
+        s.model_label.grid(row=15, column=0, sticky='w', pady=4)
+        s.model_entry.grid(row=15, column=1, sticky='ew', padx=8)
         rf = ttk.Frame(f); rf.columnconfigure((0, 1), weight=1)
         ttk.Combobox(rf, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=8).grid(row=0, column=0, sticky='ew', padx=(0, 6))
-        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=1, sticky='ew'); row(15, 'Resolution / motion', rf)
-        ttk.Checkbutton(f, text='Dry run: silent placeholder audio, uses no credits', variable=s.dry).grid(row=16, column=1, sticky='w', padx=8)
-        row(17, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
-        s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=18, column=1, pady=8, sticky='ew', padx=8)
-        s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=19, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(19, weight=1)
-        s.msg = ttk.Label(f, text='Choose a JSON file to begin.'); s.msg.grid(row=20, column=0, columnspan=3, sticky='w')
+        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=1, sticky='ew'); row(16, 'Resolution / motion', rf)
+        ttk.Checkbutton(f, text='Dry run: silent placeholder audio, uses no credits', variable=s.dry).grid(row=17, column=1, sticky='w', padx=8)
+        row(18, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
+        s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=19, column=1, pady=8, sticky='ew', padx=8)
+        s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=20, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(20, weight=1)
+        s.msg = ttk.Label(f, text='Choose a JSON file to begin.'); s.msg.grid(row=21, column=0, columnspan=3, sticky='w')
         for v in (s.json, s.tpl, s.pal): v.trace_add('write', lambda *_: s.changed())
-        s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw()); s.changed(); s.after(100, s.poll)
+        s.tts_provider.trace_add('write', lambda *_: s.switch_tts_provider())
+        s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw())
+        s.switch_tts_provider(); s.changed(); s.after(100, s.poll)
+
+    def switch_tts_provider(s):
+        for w in (s.ke_label, s.ke, s.show_key, s.voice_label, s.voice_entry, s.model_label, s.model_entry):
+            w.grid_remove()
+        for w in (s.edge_voice_label, s.edge_voice_box):
+            w.grid_remove()
+        if s.tts_provider.get() == 'ElevenLabs':
+            s.ke_label.grid(); s.ke.grid(); s.show_key.grid()
+            s.voice_label.grid(); s.voice_entry.grid()
+            s.model_label.grid(); s.model_entry.grid()
+        else:
+            s.edge_voice_label.grid(); s.edge_voice_box.grid()
 
     def deck(s):
         try: return B.load_deck(s.json.get().strip())
@@ -54,8 +89,8 @@ class App(tk.Tk):
         s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
         if ok:
             p = Path(s.json.get().strip())
-            if not s.out.get(): s.out.set(str(p.with_suffix('.html')))
-            if not s.mp4.get(): s.mp4.set(str(p.with_suffix('.mp4')))
+            if not s.out.get(): s.out.set(str(B.default_output_path(p, '.html')))
+            if not s.mp4.get(): s.mp4.set(str(B.default_output_path(p, '.mp4')))
         s.draw()
     def draw(s):
         s.cv.delete('all'); w = max(s.cv.winfo_width(), 400) / len(B.KEYS); c = s.colors()
@@ -80,10 +115,16 @@ class App(tk.Tk):
 
     # ---- narrated MP4 (runs in a worker thread; the key only lives in this process) ----
     def make_video(s):
-        if not s.dry.get() and not s.key.get().strip(): messagebox.showerror('API key needed', 'Paste your ElevenLabs API key, or tick "Dry run".'); return
+        tts_provider = 'elevenlabs' if s.tts_provider.get() == 'ElevenLabs' else 'edge'
+        if tts_provider == 'elevenlabs' and not s.dry.get() and not s.key.get().strip():
+            messagebox.showerror('API key needed', 'Paste your ElevenLabs API key, or tick "Dry run".'); return
+        voice = s.voice.get().strip() if tts_provider == 'elevenlabs' else s.edge_voice.get().strip()
+        if not voice:
+            messagebox.showerror('Voice needed', 'Enter a voice ID for the selected TTS engine.'); return
         a = dict(json_path=s.json.get().strip(), out=s.mp4.get().strip() or None, template=s.tpl.get(), palette=s.pname(), colors=dict(s.over),
-                 api_key=s.key.get().strip() or None, voice=s.voice.get().strip() or None, model=s.model.get().strip() or None,
-                 dry_run=s.dry.get(), scale=2 if s.scale.get() == '4K' else 1, motion=MOTION[s.motion.get()])
+                 api_key=s.key.get().strip() or None, voice=voice, model=s.model.get().strip() or None,
+                 dry_run=s.dry.get(), scale=2 if s.scale.get() == '4K' else 1, motion=MOTION[s.motion.get()],
+                 tts_provider=tts_provider)
         s.busy = True; s.vb.config(state='disabled'); s.msg.config(text='Working…'); s.put('--- start ---')
         threading.Thread(target=s.work, args=(a,), daemon=True).start()
     def work(s, a):
