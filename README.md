@@ -1,23 +1,521 @@
-Deck Generator
-SETUP (once)
-  1. Unzip everything, keep the folder structure.
-  2. pip install playwright   then   playwright install chromium
-  3. Install FFmpeg (Windows: winget install Gyan.FFmpeg), then reopen the terminal. Check: ffmpeg -version
-USE
-  python ui.py   (or double-click run_ui.bat)
-    - Generate HTML deck: pick JSON + template + palette.
-    - Generate narrated MP4: paste ElevenLabs key (memory only), voice/model, Generate.
-      Tick "Dry run" first: silent placeholder audio, no credits, checks timing and visuals.
-  Motion: Smooth reveals (default; every reveal/pop animation is rendered frame by frame, then holds),
-          Full motion (also keeps looping effects moving; much slower), Stills only (fastest, no animation).
-          CLI: --motion reveal|full|off   Expect roughly 3-4 minutes of rendering per 8 minutes of video in reveal mode.
-  CLI: python pipeline.py agents.json -t aurora --dry-run      (add --scale 2 for 4K)
-       ELEVENLABS_API_KEY=... python pipeline.py agents.json   (PowerShell: $env:ELEVENLABS_API_KEY="...")
-OUTPUT  output/ holds generated HTML/MP4/SRT files and per-deck build folders.
-  Each <name>_build/ contains deck.html, audio/ (one mp3 per step + manifest), frames/ (PNG per step), clips/, plan.json.
-  Re-runs reuse cached audio when the voice text, voice and model are unchanged. Narration is trimmed and given
-  terminal punctuation for TTS when needed. The final MP4 gets a matching .srt with sequential audio-timed captions.
-Add a template: templates/<name>.css + one line in templates/templates.json.  Add a palette: palettes.json.
-Claude prompt that writes the JSON + timeline: PROJECT_INSTRUCTIONS.md
+# Deck Generator
 
-https://www.google.com/search?smstk=ChhWVWJPWWNBWGgxQkdyT3hJejE1RW5Tdz0QARgAKAA%3D&smstidx=9&q=github+how+to+make+private+repository+public&udm=50&csuir=1&aep=34&kgs=f6e65238a65110cc&shem=agpl,aiolsbe,asdpe,asple,epsd1,esd2e,rimspwouoe,sdpie&shndl=37&shmd=H4sIAAAAAAAA_3VRO04DMRBVEAWiQaKkGlGikCUNBeIKnGE1aw_2KF6PZc9mQ5eCQ3AUzsCpsEOAAtFY_rzfPJ-_np6_nTjeEowEKcuYFFRgShaVQD1BpiQws3oYpC5kHd2qFsBoYSMbyQJYT4BBKUfUplUVKNAWIwQcyhJKVSAwEcF4kULAESaG2bPxB7ty8IoNhaGiPVYVmyVZmSM8S4ZnmhuZzUH9KNMeMIRqwCMHzO1p2zBsm8VvhiU84eZnQBOoYoep7iQaLrSE7woqS2mnMAQxm6tHr5rKQ9fN87xyRet0ZmVk7EoVMP626UmHPPbFY6Ze_TQOETmsUnTXl99sJ-ICrZC7m6WrTU4DeJlb2PErFW9b263pwir5BdI0BDa7_cV-8X72sej_y8EjOirdkOtvcHRHJ9e7jJYparfe_bnrKz9azLZf39_Z1KJ-AqZoYfkHAgAA&shmds=v1_Ac3VAozAPAxBdflT6jgc1GxCSavdSQDcoYTEowfbRIF2L3Sq7Q&source=sh/x/aim/m1/1
+Deck Generator is a Windows-friendly, JSON-driven presentation and narrated video tool. It creates:
+
+- Interactive HTML slide decks.
+- 1080p or 4K MP4 videos with synchronized narration.
+- SRT subtitle files.
+- Per-deck audio, frame, clip, and manifest files.
+
+The application uses Chromium for deterministic slide rendering and FFmpeg for audio conversion and final video assembly.
+
+## Features
+
+- JSON-based slides with cards, chains, comparisons, chats, code, diagrams, hubs, stats, chips, and text.
+- Multiple templates and palettes.
+- Custom color overrides in the UI.
+- Reveal, full-motion, and still rendering modes.
+- Narration generated with:
+  - Microsoft Edge TTS
+  - ElevenLabs
+  - Google Gemini TTS
+- Configurable Gemini voice names and speaking styles.
+- Cached narration to avoid resynthesizing unchanged audio.
+- Generated subtitles with narration timing.
+- Windows GUI and command-line interfaces.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `ui.py` | Desktop GUI for creating HTML decks and narrated MP4 files. |
+| `pipeline.py` | CLI and video-generation pipeline. |
+| `build.py` | JSON validation and HTML deck builder. |
+| `core/engine.js` | Browser slide engine and reveal planning. |
+| `templates/` | CSS templates and template definitions. |
+| `palettes.json` | Available color palettes. |
+| `edge-voices.json` | Edge TTS voice labels and IDs. |
+| `gemini-voices.json` | Gemini prebuilt voice names. |
+| `gemini-styles.json` | Gemini style labels and prompt instructions. |
+| `.env.example` | Template for local API keys. |
+| `.env` | Local API-key configuration; ignored by Git. |
+| `PROJECT_INSTRUCTIONS.md` | Prompt/setup instructions for generating deck JSON. |
+| `output/` | Generated HTML, MP4, SRT, and build folders. |
+| `tests/test_pipeline.py` | Pipeline and configuration tests. |
+
+## Requirements
+
+- Windows
+- Python 3.10 or newer
+- Chromium installed through Playwright
+- FFmpeg and FFprobe on `PATH`
+
+Install the Python dependencies:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+Install FFmpeg:
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+Close and reopen PowerShell after installing FFmpeg, then verify:
+
+```powershell
+ffmpeg -version
+ffprobe -version
+```
+
+No API key is required for Edge TTS or dry runs.
+
+## Quick start
+
+### GUI
+
+Start the desktop application:
+
+```powershell
+python ui.py
+```
+
+Or double-click `run_ui.bat`.
+
+In the GUI:
+
+1. Select a deck JSON file.
+2. Choose a template and palette.
+3. Optionally customize palette colors by clicking a color swatch.
+4. Use **Generate HTML deck** to create an interactive HTML deck.
+5. Choose Edge TTS, ElevenLabs, or Gemini for an MP4.
+6. Configure the provider, voice, model, and Gemini style.
+7. Use **Dry run** for a silent preview with estimated narration timing.
+8. Use **Generate narrated MP4** to render the video.
+
+### Command line: HTML
+
+```powershell
+python build.py deck.json -o output\deck.html -t default -p agents
+```
+
+Useful options:
+
+- `-o`: output HTML path.
+- `-t`: template name.
+- `-p`: palette name.
+- `-c`: one or more color overrides, for example `cyan=#00ffee violet=#b86cff`.
+
+### Command line: MP4
+
+```powershell
+python pipeline.py deck.json --dry-run
+```
+
+Edge TTS:
+
+```powershell
+python pipeline.py deck.json --tts edge --voice en-US-AndrewNeural
+```
+
+ElevenLabs:
+
+```powershell
+$env:ELEVENLABS_API_KEY="your-elevenlabs-key"
+python pipeline.py deck.json --tts elevenlabs --voice VOICE_ID --model eleven_multilingual_v2
+```
+
+Gemini:
+
+```powershell
+python pipeline.py deck.json --tts gemini --voice Kore --gemini-style friendly
+```
+
+Gemini model selection can be supplied with `--model`:
+
+```powershell
+python pipeline.py deck.json --tts gemini --model gemini-3.8-flash-tts --voice Kore --gemini-style whisper
+```
+
+Other video options:
+
+```powershell
+python pipeline.py deck.json --dry-run --scale 2 --motion reveal
+python pipeline.py deck.json --tts edge --motion full
+python pipeline.py deck.json --tts edge --motion off
+```
+
+- `--scale 1`: 1080p.
+- `--scale 2`: 4K.
+- `--motion reveal`: animate reveal effects and hold.
+- `--motion full`: also keep looping motion active.
+- `--motion off`: fast still rendering.
+
+## API key configuration
+
+### Gemini
+
+Copy the example file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Set the key in `.env`:
+
+```dotenv
+GEMINI_API_KEY=paste-your-google-ai-studio-api-key-here
+```
+
+Alternative environment-variable configuration:
+
+```powershell
+$env:GEMINI_API_KEY="your-gemini-key"
+```
+
+The `.env` file is ignored by Git. An environment variable takes precedence over `.env`.
+
+Gemini keys can also be entered in the GUI. They remain in process memory and are not written to `.env` by the GUI.
+
+### ElevenLabs
+
+Use an environment variable:
+
+```powershell
+$env:ELEVENLABS_API_KEY="your-elevenlabs-key"
+```
+
+Or enter the key in the GUI. ElevenLabs keys are not saved to disk.
+
+The GUI also supports memory-only ElevenLabs voice IDs and model IDs.
+
+## Gemini voices
+
+Gemini voices are configured in `gemini-voices.json`:
+
+```json
+[
+  {"label": "Kore", "id": "Kore"},
+  {"label": "Puck", "id": "Puck"},
+  {"label": "Charon", "id": "Charon"}
+]
+```
+
+Fields:
+
+- `label`: display name in the UI.
+- `id`: exact Gemini prebuilt voice name sent to the API.
+
+The default voice is `Kore`.
+
+After editing the file, restart the application or reload the voice list when the app starts.
+
+## Gemini speaking styles
+
+Speaking styles are configured in `gemini-styles.json`:
+
+```json
+[
+  {
+    "id": "whisper",
+    "label": "Whisper",
+    "prompt": "Speak softly in a calm whisper. Keep every word clear."
+  }
+]
+```
+
+Fields:
+
+- `id`: style ID used by CLI arguments and deck settings.
+- `label`: display name in the UI.
+- `prompt`: natural-language delivery instruction added before the narration text.
+
+Built-in styles include Natural, Friendly, Professional, Promotional, Whisper, Dramatic, Calm, Storytelling, News Anchor, and Energetic.
+
+CLI selection:
+
+```powershell
+python pipeline.py deck.json --tts gemini --gemini-style whisper
+```
+
+Deck-level selection:
+
+```json
+{
+  "settings": {
+    "narration": {
+      "gemini_style": "whisper"
+    }
+  }
+}
+```
+
+Styles can be mixed into the generated JSON as new entries. Restart the application after changing the style config.
+
+## Edge TTS voices
+
+Edge TTS voices are configured in `edge-voices.json`:
+
+```json
+[
+  {"label": "English (US) - Andrew (Male)", "id": "en-US-AndrewNeural"},
+  {"label": "English (UK) - Sonia (Female)", "id": "en-GB-SoniaNeural"}
+]
+```
+
+Add valid Microsoft Edge voice IDs to the list, restart the application, and the UI will list them automatically.
+
+CLI selection:
+
+```powershell
+python pipeline.py deck.json --tts edge --voice en-US-AriaNeural
+```
+
+## Deck JSON format
+
+A deck has a title, slides, and an optional timeline:
+
+```json
+{
+  "title": "My Deck",
+  "slides": [
+    {
+      "id": "intro",
+      "layout": "center",
+      "kicker": "Introduction",
+      "title": "A clear opening",
+      "blocks": [
+        {
+          "type": "chips",
+          "items": ["Simple", "Visual", "Narrated"]
+        }
+      ]
+    }
+  ],
+  "timeline": [
+    {
+      "slide": "intro",
+      "steps": [
+        {"voice": "Welcome to the deck.", "show": ["title"]},
+        {"voice": "This presentation turns structured JSON into a video.", "show": ["b0"]}
+      ]
+    }
+  ]
+}
+```
+
+### Supported slide block types
+
+| Type | Purpose |
+| --- | --- |
+| `text` | Paragraph or label text. |
+| `cards` | Parallel concepts in cards. |
+| `chain` | Horizontal sequence of steps. |
+| `chips` | Small labels or statuses. |
+| `compare` | Side-by-side alternatives. |
+| `chat` | User/bot conversation messages. |
+| `stat` | One prominent number or metric. |
+| `code` | Code editor and optional terminal. |
+| `hub` | Central topic with surrounding nodes. |
+| `diagram` | Node-and-edge flow or architecture diagram. |
+
+Use `PROJECT_INSTRUCTIONS.md` for the complete block schema and narration-writing rules.
+
+### Timeline settings
+
+Each timeline step can include:
+
+- `voice`: text sent to the selected TTS provider.
+- `show`: elements visible during the step.
+- `hold`: minimum duration for the step, in seconds.
+
+Common reveal references:
+
+- `hero`
+- `title`
+- `b0`, `b1`, and other block indexes.
+- `b0.0`, `b0.1`, and other block items.
+- Custom `ref` values assigned to blocks.
+
+Slides with no timeline entry remain silent.
+
+### Narration provider settings
+
+Deck settings can select provider defaults:
+
+```json
+{
+  "settings": {
+    "narration": {
+      "edge_voice_id": "en-US-AndrewNeural",
+      "voice_id": "ElevenLabsVoiceId",
+      "model_id": "eleven_multilingual_v2",
+      "gemini_voice": "Kore",
+      "gemini_model": "gemini-3.8-flash-tts",
+      "gemini_style": "friendly"
+    },
+    "video": {
+      "fps": 30,
+      "pad": 0.5,
+      "hold": 1.5,
+      "motion": "reveal"
+    }
+  }
+}
+```
+
+Provider values passed by the UI or CLI override matching deck settings.
+
+## Templates and palettes
+
+Templates are listed in `templates/templates.json`.
+Template CSS lives in `templates/<name>.css`.
+
+Palettes are stored in `palettes.json`. Palette overrides can be supplied through the UI or CLI.
+
+To add a template:
+
+1. Create `templates/my-template.css`.
+2. Add an entry in `templates/templates.json`.
+3. Restart the application.
+
+To add a palette:
+
+1. Add a named palette object to `palettes.json`.
+2. Restart the application.
+3. The palette appears in the GUI palette selector.
+
+## Rendering behavior
+
+For every timeline step, the pipeline:
+
+1. Loads the JSON and builds the browser deck.
+2. Calculates the reveal plan.
+3. Synthesizes or reuses narration audio.
+4. Captures rendered frames or stills.
+5. Creates one MP4 clip per slide step.
+6. Concatenates clips into the final MP4.
+7. Writes the matching SRT subtitle file.
+
+Silent text-free steps use generated silent audio only when needed for timing.
+
+## Audio caching
+
+Audio caching is stored in:
+
+```text
+output/<deck-name>_build/audio/manifest.json
+```
+
+An audio file is reused when its text, provider, voice, model, style, voice settings, and dry-run state match.
+
+Delete one step's MP3 or clear the build folder to force regeneration.
+
+## Generated output
+
+For `deck.json`, files are generally written to:
+
+```text
+output/deck.html
+output/deck.mp4
+output/deck.srt
+output/deck_build/
+  deck.html
+  plan.json
+  clips.txt
+  audio/
+  frames/
+  clips/
+```
+
+The build folder contains intermediate files useful for debugging and re-rendering.
+
+## Validation and tests
+
+Validate JSON files:
+
+```powershell
+python -m json.tool deck.json
+python -m json.tool gemini-voices.json
+python -m json.tool gemini-styles.json
+python -m json.tool edge-voices.json
+```
+
+Run unit tests:
+
+```powershell
+python -m unittest tests.test_pipeline
+```
+
+Compile Python sources:
+
+```powershell
+python -m compileall -q build.py pipeline.py ui.py
+```
+
+## Troubleshooting
+
+### The UI reports that a JSON config is malformed
+
+Ensure each config file is a valid JSON array. Items must be separated by commas, and the final item must not have a trailing comma.
+
+Example:
+
+```json
+[
+  {"label": "One", "id": "one"},
+  {"label": "Two", "id": "two"}
+]
+```
+
+### Gemini says `No Gemini API key`
+
+Check one of these locations:
+
+- `.env`
+- `GEMINI_API_KEY` environment variable
+- Gemini API key field in the UI
+
+Restart the UI after changing `.env`.
+
+### Gemini HTTP 400 or model unavailable
+
+Verify that:
+
+- The model is enabled for the key.
+- The model ID matches an available Gemini TTS model.
+- The voice ID exists in `gemini-voices.json`.
+- The style ID exists in `gemini-styles.json`.
+
+The default model is `gemini-3.8-flash-tts`, and the default voice is `Kore`.
+
+### ElevenLabs key missing
+
+Set `ELEVENLABS_API_KEY`, paste the key in the GUI, or use `--dry-run`.
+
+### Playwright or Chromium is missing
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+```
+
+### FFmpeg or FFprobe is missing
+
+Install FFmpeg and reopen the terminal:
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+### Edge TTS synthesis fails
+
+The pipeline retries transient connection and rate-limit failures. Invalid voice IDs are not retried.
+
+Verify the ID in `edge-voices.json` or pass an exact Edge voice ID with `--voice`.
+
+### The UI is missing newly added voices or styles
+
+Validate the JSON and restart `ui.py`. The UI loads all voice and style config files during startup.

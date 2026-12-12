@@ -1,2 +1,4 @@
 vector-db_build/*
 /output/
+.env
+.env.example

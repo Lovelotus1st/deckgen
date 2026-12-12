@@ -1,0 +1,12 @@
+[
+  {"id": "natural", "label": "Natural", "prompt": ""},
+  {"id": "friendly", "label": "Friendly", "prompt": "Speak in a warm, friendly, conversational tone."},
+  {"id": "professional", "label": "Professional", "prompt": "Speak clearly and confidently in a professional, polished tone."},
+  {"id": "promotional", "label": "Promotional", "prompt": "Speak in an energetic promotional tone that is persuasive and engaging."},
+  {"id": "whisper", "label": "Whisper", "prompt": "Speak softly in a calm whisper. Keep every word clear."},
+  {"id": "dramatic", "label": "Dramatic", "prompt": "Speak in a dramatic, expressive tone with deliberate emphasis."},
+  {"id": "calm", "label": "Calm", "prompt": "Speak slowly and calmly with a reassuring tone."},
+  {"id": "storytelling", "label": "Storytelling", "prompt": "Speak as an engaging storyteller with expressive pacing."},
+  {"id": "news", "label": "News Anchor", "prompt": "Speak with crisp, authoritative news-anchor delivery."},
+  {"id": "energetic", "label": "Energetic", "prompt": "Speak with high energy, excitement, and brisk pacing."}
+]

@@ -4,10 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from build import OUTPUT_DIR, default_output_path
+from build import OUTPUT_DIR, default_output_path, edge_voices, gemini_voices, gemini_styles
 from pipeline import (
     build_srt,
     edge_tts,
+    load_env_file,
+    GEMINI_DEFAULT_MODEL,
+    GEMINI_DEFAULT_VOICE,
     prepare_tts_text,
     tts_cache_hash,
     validate_tts_provider,
@@ -42,10 +45,22 @@ class BuildSrtTests(unittest.TestCase):
 
 
 class TtsProviderTests(unittest.TestCase):
+    def test_edge_voices_are_loaded_from_config(self):
+        voices = edge_voices()
+        self.assertGreater(len(voices), 3)
+        self.assertIn(('English (US) - Andrew (Male)', 'en-US-AndrewNeural'), voices)
+
+    def test_gemini_voices_and_styles_are_loaded_from_config(self):
+        voices = gemini_voices()
+        styles = gemini_styles()
+        self.assertIn(('Kore', 'Kore'), voices)
+        self.assertIn(('Whisper', 'whisper', 'Speak softly in a calm whisper. Keep every word clear.'), styles)
+
     def test_accepts_supported_providers_and_defaults_edge(self):
         self.assertEqual(validate_tts_provider(None), 'edge')
         self.assertEqual(validate_tts_provider(' edge '), 'edge')
         self.assertEqual(validate_tts_provider('elevenlabs'), 'elevenlabs')
+        self.assertEqual(validate_tts_provider('gemini'), 'gemini')
 
     def test_rejects_unsupported_provider(self):
         with self.assertRaisesRegex(RuntimeError, 'Unsupported TTS provider'):
@@ -63,6 +78,17 @@ class TtsProviderTests(unittest.TestCase):
         second = tts_cache_hash('edge', 'en-US-AndrewNeural', '', 'Hello.', None, False)
         self.assertEqual(first, second)
 
+    def test_gemini_cache_hash_changes_for_model(self):
+        first = tts_cache_hash('gemini', GEMINI_DEFAULT_VOICE, GEMINI_DEFAULT_MODEL, 'Hello.', None, False)
+        second = tts_cache_hash('gemini', GEMINI_DEFAULT_VOICE, 'gemini-other-model', 'Hello.', None, False)
+        self.assertNotEqual(first, second)
+
+    def test_loads_api_key_from_env_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / '.env'
+            env_path.write_text('GEMINI_API_KEY="test-key"\n', encoding='utf-8')
+            self.assertEqual(load_env_file(env_path), {'GEMINI_API_KEY': 'test-key'})
+
     def test_edge_synthesis_works_when_called_from_running_event_loop(self):
         async def save(path):
             Path(path).write_bytes(b'mp3')
@@ -78,6 +104,28 @@ class TtsProviderTests(unittest.TestCase):
                 asyncio.run(call_edge_tts())
 
             self.assertEqual(audio_path.read_bytes(), b'mp3')
+
+    def test_edge_synthesis_retries_transient_connection_errors(self):
+        transient_error = ConnectionError(
+            'The service closed the connection before sending any audio (close code 1006)'
+        )
+        with patch('edge_tts.Communicate') as communicate, patch('pipeline.time.sleep') as sleep:
+            communicate.return_value.save = AsyncMock(side_effect=[transient_error, None])
+
+            edge_tts('Hello.', 'en-US-AndrewNeural', Path('unused.mp3'), log=lambda _: None)
+
+            self.assertEqual(communicate.return_value.save.await_count, 2)
+            sleep.assert_called_once()
+
+    def test_edge_synthesis_does_not_retry_nontransient_errors(self):
+        with patch('edge_tts.Communicate') as communicate, patch('pipeline.time.sleep') as sleep:
+            communicate.return_value.save = AsyncMock(side_effect=ValueError('invalid voice'))
+
+            with self.assertRaisesRegex(RuntimeError, 'Edge TTS synthesis failed: invalid voice'):
+                edge_tts('Hello.', 'invalid-voice', Path('unused.mp3'), log=lambda _: None)
+
+            self.assertEqual(communicate.return_value.save.await_count, 1)
+            sleep.assert_not_called()
 
 
 if __name__ == '__main__':

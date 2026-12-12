@@ -1,0 +1,16 @@
+[
+  {"label": "English (US) - Andrew (Male)", "id": "en-US-AndrewNeural"},
+  {"label": "English (US) - Aria (Female)", "id": "en-US-AriaNeural"},
+  {"label": "English (US) - Guy (Male)", "id": "en-US-GuyNeural"},
+  {"label": "English (US) - Jenny (Female)", "id": "en-US-JennyNeural"},
+  {"label": "English (US) - Ava (Female)", "id": "en-US-AvaNeural"},
+  {"label": "English (US) - Brian (Male)", "id": "en-US-BrianNeural"},
+  {"label": "English (US) - Michelle (Female)", "id": "en-US-MichelleNeural"},
+  {"label": "English (US) - Roger (Male)", "id": "en-US-RogerNeural"},
+  {"label": "English (US) - Sara (Female)", "id": "en-US-SaraNeural"},
+  {"label": "English (US) - Tony (Male)", "id": "en-US-TonyNeural"},
+  {"label": "English (UK) - Sonia (Female)", "id": "en-GB-SoniaNeural"},
+  {"label": "English (UK) - Ryan (Male)", "id": "en-GB-RyanNeural"},
+  {"label": "English (Australia) - Natasha (Female)", "id": "en-AU-NatashaNeural"},
+  {"label": "English (Australia) - William (Male)", "id": "en-AU-WilliamNeural"}
+]

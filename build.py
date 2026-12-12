@@ -6,7 +6,7 @@ OUTPUT_DIR = ROOT / 'output'
 SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deck</title><style>\n{css}\n</style></head><body><div id="stage"></div><script>\n{js}\n</script></body></html>'
 KEYS = ['bg', 's1', 's2', 'ln', 'tx', 'mu', 'cyan', 'violet', 'amber', 'green', 'red']
 
-REQUIRED = ['core/engine.js', 'templates/default.css', 'templates/templates.json', 'palettes.json']
+REQUIRED = ['core/engine.js', 'templates/default.css', 'templates/templates.json', 'palettes.json', 'edge-voices.json', 'gemini-voices.json', 'gemini-styles.json']
 
 def default_output_path(json_path, suffix):
     return OUTPUT_DIR / (pathlib.Path(json_path).stem + suffix)
@@ -15,9 +15,82 @@ def check_install():
     miss = [f for f in REQUIRED if not (ROOT / f).is_file()]
     if miss: raise SystemExit('Missing files - keep the folder structure from the zip:\n  ' + '\n  '.join(miss))
 
-def _json(p): return json.loads((ROOT / p).read_text(encoding='utf-8'))
+def _json(p):
+    try:
+        return json.loads((ROOT / p).read_text(encoding='utf-8'))
+    except json.JSONDecodeError as e:
+        raise ValueError('Invalid JSON in %s at line %d, column %d: %s' % (
+            p, e.lineno, e.colno, e.msg))
 def templates(): return _json('templates/templates.json')
 def palettes(): return _json('palettes.json')
+
+def edge_voices():
+    """Return configured Edge TTS voices as (label, voice_id) pairs."""
+    data = _json('edge-voices.json')
+    if not isinstance(data, list):
+        raise ValueError('edge-voices.json must contain a list')
+    voices = []
+    seen = set()
+    for item in data:
+        if not isinstance(item, dict):
+            raise ValueError('Each Edge TTS voice must be an object')
+        label = str(item.get('label', '')).strip()
+        voice_id = str(item.get('id', '')).strip()
+        if not voice_id:
+            raise ValueError('Each Edge TTS voice needs an "id"')
+        if voice_id in seen:
+            continue
+        seen.add(voice_id)
+        voices.append((label or voice_id, voice_id))
+    if not voices:
+        raise ValueError('edge-voices.json needs at least one voice')
+    return voices
+
+def _config_entries(filename, id_key='id'):
+    data = _json(filename)
+    if not isinstance(data, list):
+        raise ValueError('%s must contain a list' % filename)
+    entries = []
+    seen = set()
+    for item in data:
+        if not isinstance(item, dict):
+            raise ValueError('Each entry in %s must be an object' % filename)
+        label = str(item.get('label', '')).strip()
+        value = str(item.get(id_key, '')).strip()
+        if not value:
+            raise ValueError('Each entry in %s needs an "%s"' % (filename, id_key))
+        if value in seen:
+            continue
+        seen.add(value)
+        entries.append((label or value, value))
+    if not entries:
+        raise ValueError('%s needs at least one entry' % filename)
+    return entries
+
+def gemini_voices():
+    return _config_entries('gemini-voices.json')
+
+def gemini_styles():
+    data = _json('gemini-styles.json')
+    if not isinstance(data, list):
+        raise ValueError('gemini-styles.json must contain a list')
+    styles = []
+    seen = set()
+    for item in data:
+        if not isinstance(item, dict):
+            raise ValueError('Each Gemini style must be an object')
+        label = str(item.get('label', '')).strip()
+        prompt = str(item.get('prompt', '')).strip()
+        style_id = str(item.get('id', '')).strip()
+        if not style_id:
+            raise ValueError('Each Gemini style needs an "id"')
+        if style_id in seen:
+            continue
+        seen.add(style_id)
+        styles.append((label or style_id, style_id, prompt))
+    if not styles:
+        raise ValueError('gemini-styles.json needs at least one style')
+    return styles
 
 def load_deck(path):
     p = pathlib.Path(path)
