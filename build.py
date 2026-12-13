@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python build.py deck.json [-o out.html] [-t template] [-p palette] [-c key=#hex ...]"""
-import json, argparse, math, pathlib, re
+import json, argparse, math, pathlib, re, time
 ROOT = pathlib.Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / 'output'
 SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deck</title><style>\n{css}\n</style></head><body><div id="stage"></div><script>\n{js}\n</script></body></html>'
@@ -489,13 +489,47 @@ def build(json_path, out=None, template='default', palette=None, colors=None, fo
     out.write_text(SHELL.replace('{css}', css).replace('{js}', js), encoding='utf-8')
     return out
 
+
+def watch_build(json_path, out=None, template='default', palette=None, colors=None, format=None,
+                interval=0.5, stop_event=None, build_fn=None, log=print):
+    """Rebuild HTML when a deck file's size or modification time changes."""
+    source = pathlib.Path(json_path)
+    build_fn = build_fn or build
+    last_signature = object()
+    log('Watching %s; press Ctrl+C to stop.' % source)
+    while stop_event is None or not stop_event.is_set():
+        try:
+            stat = source.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+        except OSError as error:
+            signature = None
+            if signature != last_signature:
+                log('Watch error: %s' % error)
+            last_signature = None
+        if signature is not None and signature != last_signature:
+            try:
+                output = build_fn(source, out, template, palette, colors, format)
+                log('wrote %s' % output)
+            except (OSError, ValueError) as error:
+                log('Build failed: %s' % error)
+            last_signature = signature
+        if stop_event is not None:
+            stop_event.wait(interval)
+        else:
+            time.sleep(interval)
+
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('json'); a.add_argument('-o'); a.add_argument('-t', default='default'); a.add_argument('-p')
     a.add_argument('-c', nargs='*', default=[], help='color overrides, e.g. cyan=#ff00aa')
     a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9')
+    a.add_argument('--watch', action='store_true', help='rebuild the HTML deck whenever the JSON file changes')
     x = a.parse_args()
     try:
         check_install()
-        print('wrote', build(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), x.format))
+        args = (x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), x.format)
+        if x.watch:
+            watch_build(*args)
+        else:
+            print('wrote', build(*args))
     except (ValueError, RuntimeError) as e:
         a.error(str(e))

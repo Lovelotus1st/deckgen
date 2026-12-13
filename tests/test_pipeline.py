@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import subprocess
 import sys
@@ -23,12 +24,18 @@ from build import (
     load_deck,
     validate_deck,
     build as build_html,
+    watch_build,
 )
 from pipeline import (
     build_srt,
     build_chapter_outputs,
     build_assembly_command,
     ffmpeg_subtitle_filter,
+    gemini_request_body,
+    extract_gemini_audio,
+    gemini_tts,
+    load_keyring_api_key,
+    store_keyring_api_key,
     edge_tts,
     load_env_file,
     GEMINI_DEFAULT_MODEL,
@@ -56,6 +63,7 @@ from pipeline import (
     cached_audio_for_step,
 )
 from export_slides import export_slides
+from draft import draft_file, parse_outline
 
 
 class DefaultOutputPathTests(unittest.TestCase):
@@ -265,6 +273,34 @@ class DeckValidationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('slides[0].blocks[0].type', result.stderr)
 
+    def test_watch_rebuilds_when_the_source_changes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / 'deck.json'
+            source.write_text('{}', encoding='utf-8')
+            stop = threading.Event()
+            outputs = []
+            def fake_build(*args):
+                outputs.append(args[0].stat().st_size)
+                if len(outputs) == 1:
+                    source.write_text('{"changed":true}', encoding='utf-8')
+                else:
+                    stop.set()
+                return 'built.html'
+            watch_build(source, interval=0.001, stop_event=stop, build_fn=fake_build, log=lambda _: None)
+        self.assertEqual(outputs, [2, 16])
+
+    def test_draft_command_writes_valid_outline_and_script_json(self):
+        text = 'Title: Sample\n# Opening\n- First point\n- Second point\n\n# नेपाली\nनमस्कार, यो कथा हो।'
+        deck = parse_outline(text)
+        self.assertEqual(len(deck['slides']), 2)
+        self.assertEqual(validate_deck(deck), [])
+        self.assertEqual(deck['timeline'][1]['steps'][0]['voice'], 'नमस्कार, यो कथा हो।')
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source, output = Path(temp_dir) / 'outline.txt', Path(temp_dir) / 'deck.json'
+            source.write_text(text, encoding='utf-8')
+            draft_file(source, output)
+            self.assertEqual(json.loads(output.read_text(encoding='utf-8')), deck)
+
     def test_editor_schema_is_valid_json_and_documents_runtime_independence(self):
         schema_path = Path(__file__).resolve().parents[1] / 'deck.schema.json'
         schema = json.loads(schema_path.read_text(encoding='utf-8'))
@@ -333,6 +369,54 @@ class TtsProviderTests(unittest.TestCase):
         styles = gemini_styles()
         self.assertIn(('Kore', 'Kore'), voices)
         self.assertIn(('Whisper', 'whisper', 'Speak softly in a calm whisper. Keep every word clear.'), styles)
+
+    def test_gemini_rest_payload_matches_interactions_speech_generation(self):
+        body = gemini_request_body('नमस्कार।', 'Kore', GEMINI_DEFAULT_MODEL, 'whisper')
+        self.assertEqual(body['model'], 'gemini-3.8-flash-tts')
+        self.assertEqual(body['input'][0]['content'][0]['text'], 'नमस्कार।')
+        annotation = body['input'][0]['content'][0]['annotations'][0]
+        self.assertEqual(annotation['type'], 'speech_metadata')
+        self.assertIn('whisper', annotation['style'])
+        self.assertEqual(body['generation_config']['speech_config'], [{'voice': 'Kore'}])
+
+    def test_gemini_audio_extractor_supports_rest_response(self):
+        wav_bytes = b'RIFF test wave'
+        result = {'steps': [{'type': 'model_output', 'content': [
+            {'type': 'audio', 'data': base64.b64encode(wav_bytes).decode('ascii')}]}]}
+        self.assertEqual(extract_gemini_audio(result), wav_bytes)
+
+    def test_gemini_synthesis_posts_to_interactions_api(self):
+        wav_bytes = b'RIFF mocked wave'
+        response_json = {'steps': [{'type': 'model_output', 'content': [
+            {'type': 'audio', 'data': base64.b64encode(wav_bytes).decode('ascii')}]}]}
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return json.dumps(response_json).encode('utf-8')
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / 'audio.mp3'
+            with patch('pipeline.urllib.request.urlopen', return_value=Response()) as urlopen, \
+                 patch('pipeline._tool', return_value='ffmpeg'), patch('pipeline._run') as run_ffmpeg:
+                gemini_tts('Hello.', 'test-key', 'Kore', GEMINI_DEFAULT_MODEL, output, 'friendly')
+            request = urlopen.call_args.args[0]
+            self.assertEqual(request.full_url, 'https://generativelanguage.googleapis.com/v1beta/interactions')
+            body = json.loads(request.data.decode('utf-8'))
+            self.assertEqual(body['model'], 'gemini-3.8-flash-tts')
+            self.assertIn('style', body['input'][0]['content'][0]['annotations'][0])
+            self.assertEqual(run_ffmpeg.call_args.args[0][0:2], ['ffmpeg', '-y'])
+            self.assertFalse(output.with_suffix('.wav').exists())
+
+    def test_keyring_is_optional_and_only_imported_when_used(self):
+        with patch.dict('sys.modules', {'keyring': None}):
+            self.assertEqual(load_keyring_api_key('gemini'), '')
+            with self.assertRaisesRegex(RuntimeError, 'pip install keyring'):
+                store_keyring_api_key('gemini', 'secret')
+        fake = types.SimpleNamespace(get_password=MagicMock(return_value='stored'),
+                                     set_password=MagicMock())
+        with patch.dict('sys.modules', {'keyring': fake}):
+            self.assertEqual(load_keyring_api_key('gemini'), 'stored')
+            store_keyring_api_key('gemini', 'secret')
+        fake.set_password.assert_called_once_with('Deck Generator', 'gemini', 'secret')
 
     def test_accepts_supported_providers_and_defaults_edge(self):
         self.assertEqual(validate_tts_provider(None), 'edge')

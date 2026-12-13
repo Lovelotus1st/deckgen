@@ -13,7 +13,7 @@ class App(tk.Tk):
         super().__init__(); s.title('Deck Generator'); s.minsize(700, 700); s.over = {}; s.q = queue.Queue(); s.busy = False
         V = lambda v='': tk.StringVar(value=v)
         s.json, s.out, s.mp4, s.tpl, s.pal = V(), V(), V(), V('default'), V(AUTO)
-        s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion, s.format = V(), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals'), V('16:9')
+        s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion, s.format = V(P.os.environ.get('ELEVENLABS_API_KEY') or P.load_keyring_api_key('elevenlabs')), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals'), V('16:9')
         s.jobs = V('3')
         s.gemini_voice, s.gemini_model = V(P.GEMINI_DEFAULT_VOICE), V(P.GEMINI_DEFAULT_MODEL)
         s.gemini_style = V('Natural')
@@ -56,6 +56,8 @@ class App(tk.Tk):
         s.ke.grid(row=12, column=1, sticky='ew', padx=8)
         s.show_key = ttk.Checkbutton(f, text='Show key (kept in memory only, never saved)', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•'))
         s.show_key.grid(row=13, column=1, sticky='w', padx=8)
+        s.save_key = ttk.Button(f, text='Save key to OS keyring', command=s.store_api_key)
+        s.save_key.grid(row=13, column=2, sticky='e', padx=8)
         s.voice_label = ttk.Label(f, text='Voice ID')
         s.voice_entry = ttk.Entry(f, textvariable=s.voice)
         s.voice_label.grid(row=14, column=0, sticky='w', pady=4)
@@ -104,7 +106,7 @@ class App(tk.Tk):
         s.switch_tts_provider(); s.changed(); s.after(100, s.poll)
 
     def switch_tts_provider(s):
-        for w in (s.ke_label, s.ke, s.show_key, s.voice_label, s.voice_entry, s.model_label, s.model_entry):
+        for w in (s.ke_label, s.ke, s.show_key, s.save_key, s.voice_label, s.voice_entry, s.model_label, s.model_entry):
             w.grid_remove()
         for w in (s.edge_voice_label, s.edge_voice_box):
             w.grid_remove()
@@ -113,18 +115,28 @@ class App(tk.Tk):
         if s.tts_provider.get() == 'ElevenLabs':
             s.ke_label.config(text='ElevenLabs API key')
             s.ke.config(textvariable=s.key)
-            s.ke_label.grid(); s.ke.grid(); s.show_key.grid()
+            s.ke_label.grid(); s.ke.grid(); s.show_key.grid(); s.save_key.grid()
             s.voice_label.grid(); s.voice_entry.grid()
             s.model_label.grid(); s.model_entry.grid()
         elif s.tts_provider.get() == 'Gemini':
             s.ke_label.config(text='Gemini API key')
             s.ke.config(textvariable=s.gemini_key)
-            s.ke_label.grid(); s.ke.grid(); s.show_key.grid()
+            s.ke_label.grid(); s.ke.grid(); s.show_key.grid(); s.save_key.grid()
             s.gemini_voice_label.grid(); s.gemini_voice_box.grid()
             s.gemini_model_label.grid(); s.gemini_model_entry.grid()
             s.gemini_style_label.grid(); s.gemini_style_box.grid()
         else:
             s.edge_voice_label.grid(); s.edge_voice_box.grid()
+
+    def store_api_key(s):
+        provider = 'elevenlabs' if s.tts_provider.get() == 'ElevenLabs' else 'gemini'
+        api_key = s.key.get().strip() if provider == 'elevenlabs' else s.gemini_key.get().strip()
+        try:
+            P.store_keyring_api_key(provider, api_key)
+        except RuntimeError as error:
+            messagebox.showerror('Keyring unavailable', str(error), parent=s)
+            return
+        s.msg.config(text='API key saved to the OS keyring.')
 
     def deck(s):
         try: return B.load_deck(s.json.get().strip())

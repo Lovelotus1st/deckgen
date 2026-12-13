@@ -37,8 +37,36 @@ def load_env_file(path=None):
         values[key.strip()] = value
     return values
 
+KEYRING_SERVICE = 'Deck Generator'
+
+
+def load_keyring_api_key(provider):
+    try:
+        import keyring
+    except ImportError:
+        return ''
+    try:
+        return keyring.get_password(KEYRING_SERVICE, provider) or ''
+    except Exception:
+        return ''
+
+
+def store_keyring_api_key(provider, api_key):
+    if not api_key:
+        raise RuntimeError('Enter an API key before saving it to the OS keyring.')
+    try:
+        import keyring
+    except ImportError as error:
+        raise RuntimeError('Optional keyring support is not installed. Run: pip install keyring') from error
+    try:
+        keyring.set_password(KEYRING_SERVICE, provider, api_key)
+    except Exception as error:
+        raise RuntimeError('Could not store the API key in the OS keyring: %s' % type(error).__name__) from error
+
+
 def gemini_api_key():
-    return os.environ.get('GEMINI_API_KEY') or load_env_file().get('GEMINI_API_KEY')
+    return (os.environ.get('GEMINI_API_KEY') or load_env_file().get('GEMINI_API_KEY') or
+            load_keyring_api_key('gemini'))
 
 def gemini_style_prompt(style_id):
     for label, style_value, prompt in B.gemini_styles():
@@ -50,6 +78,8 @@ def tts_cache_hash(provider, voice, model, text, voice_settings, dry_run, style=
     values = [
         provider, voice, model if provider in ('elevenlabs', 'gemini') else '', text, voice_settings, dry_run, style or ''
     ]
+    if provider == 'gemini':
+        values.append('interactions-api-v1')
     # Keep hashes for existing no-language jobs stable; only distinguish when the
     # selected synthesis engine actually receives a language parameter.
     if provider == 'elevenlabs' and language:
@@ -217,22 +247,45 @@ def _edge_tts_once(text, voice, path):
         with ThreadPoolExecutor(max_workers=1) as executor:
             executor.submit(asyncio.run, synthesize()).result()
 
-def gemini_tts(text, key, voice, model, path, style=None):
-    import base64
-    url = 'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent' % model
-    style_prompt = gemini_style_prompt(style)
-    spoken_text = style_prompt + (' ' + text if style_prompt else text)
-    body = {
-        'contents': [{'parts': [{'text': spoken_text}]}],
-        'generationConfig': {
-            'responseModalities': ['AUDIO'],
-            'speechConfig': {
-                'voiceConfig': {
-                    'prebuiltVoiceConfig': {'voiceName': voice}
-                }
-            },
-        },
+def gemini_request_body(text, voice, model, style=None):
+    annotation = {'type': 'speech_metadata'}
+    style_text = gemini_style_prompt(style)
+    if style_text:
+        annotation['style'] = style_text
+    return {
+        'model': model,
+        'input': [{'type': 'user_input', 'content': [{'type': 'text', 'text': text,
+                                                       'annotations': [annotation]}]}],
+        'response_format': {'type': 'audio'},
+        'generation_config': {'speech_config': [{'voice': voice}]},
     }
+
+
+def extract_gemini_audio(result):
+    """Extract audio bytes from Gemini Interactions SDK-style or REST responses."""
+    import base64
+    try:
+        encoded = result.get('output_audio', {}).get('data')
+        if not encoded:
+            for step in reversed(result.get('steps', [])):
+                if step.get('type') != 'model_output':
+                    continue
+                audio_parts = [part.get('data') for part in step.get('content', [])
+                               if part.get('type') == 'audio' and part.get('data')]
+                if audio_parts:
+                    encoded = audio_parts[-1]
+                    break
+        audio = base64.b64decode(encoded) if encoded else b''
+    except (AttributeError, TypeError, ValueError) as error:
+        raise RuntimeError('Gemini returned no usable audio data: %s' % error) from error
+    if not audio:
+        raise RuntimeError('Gemini returned no usable audio data')
+    return audio
+
+
+def gemini_tts(text, key, voice, model, path, style=None):
+    url = 'https://generativelanguage.googleapis.com/v1beta/interactions'
+    body = gemini_request_body(text, voice, model, style)
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode(),
@@ -246,13 +299,7 @@ def gemini_tts(text, key, voice, model, path, style=None):
         raise RuntimeError('Gemini TTS synthesis failed: HTTP %s: %s' % (e.code, detail))
     except urllib.error.URLError as e:
         raise RuntimeError('Gemini TTS synthesis failed: %s' % str(e.reason))
-    try:
-        inline = result['candidates'][0]['content']['parts'][0]['inlineData']
-        audio = base64.b64decode(inline['data'])
-    except (KeyError, IndexError, TypeError, ValueError) as e:
-        raise RuntimeError('Gemini returned no usable audio data: %s' % str(e))
-    if not audio:
-        raise RuntimeError('Gemini returned no usable audio data')
+    audio = extract_gemini_audio(result)
 
     source_path = path.with_suffix('.wav')
     source_path.write_bytes(audio)
@@ -662,7 +709,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     if tts_provider == 'elevenlabs':
         voice = voice or narration_settings.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
         model = model or narration_settings.get('model_id') or DEFAULT_MODEL
-        key = api_key or os.environ.get('ELEVENLABS_API_KEY')
+        key = api_key or os.environ.get('ELEVENLABS_API_KEY') or load_keyring_api_key('elevenlabs')
         if not key and not dry_run:
             if sys.stdin and sys.stdin.isatty(): key = getpass.getpass('ElevenLabs API key (kept in memory only): ')
             if not key: raise RuntimeError('No ElevenLabs API key. Paste it in the UI, set ELEVENLABS_API_KEY, or use --dry-run.')

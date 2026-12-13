@@ -148,6 +148,17 @@ Useful options:
 - `-p`: palette name.
 - `-c`: one or more color overrides, for example `cyan=#00ffee violet=#b86cff`.
 - `--format`: `16:9` or `9:16` output aspect ratio.
+- `--watch`: rebuild the HTML whenever the source JSON file changes; stop with Ctrl+C.
+
+```powershell
+python build.py deck.json --watch
+```
+
+Draft a valid editable deck from a Markdown/numbered outline or a plain-text script. Headings become slides, and their bullets or paragraph text become draft narration:
+
+```powershell
+python draft.py outline.txt --output deck.json --title "My presentation"
+```
 
 ### Command line: MP4
 
@@ -200,7 +211,7 @@ Set `settings.video.transition` to `"fade"` to fade to/from black at slide bound
 
 Burn primary SRT captions into the MP4 with `--burn-subtitles`, and mix optional background music with automatic narration ducking using `--music music.wav`. The FFmpeg `sidechaincompress` filter lowers the music while narration is present. A relative `--music` path is resolved from the deck JSON directory. Deck settings can also enable these defaults with `settings.video.burn_subtitles`, `settings.video.music` (path relative to the deck JSON), and `settings.video.music_volume` (greater than 0 and at most 1, default 0.25). `--subtitle-font` or `settings.video.subtitle_font` selects an installed font for burned captions.
 
-The HTML deck font can be selected with `settings.font_family`, for example `"Nirmala UI"`. Nirmala UI supports Devanagari and is installed on the Windows environment used to verify this feature (`C:\\Windows\\Fonts\\Nirmala.ttc`). Install a Devanagari font such as Noto Sans Devanagari on other systems before selecting its family name. For burned captions, pass the same name with `--subtitle-font "Nirmala UI"`.
+The HTML deck font can be selected with `settings.font_family`, for example `"Nirmala UI"`. Nirmala UI supports Devanagari and is installed on the Windows environment used to verify this feature (`C:\\Windows\\Fonts\\Nirmala.ttc`). Install a Devanagari font such as Noto Sans Devanagari on other systems before selecting its family name. For burned captions, pass the same name with `--subtitle-font "Nirmala UI"`. Google's current [speech-generation supported-languages table](https://ai.google.dev/gemini-api/docs/speech-generation#supported-languages) lists Nepali for Gemini TTS.
 
 Export slide artwork with Playwright's Chromium PDF and screenshot support:
 
@@ -235,6 +246,10 @@ $env:GEMINI_API_KEY="your-gemini-key"
 The `.env` file is ignored by Git. An environment variable takes precedence over `.env`.
 
 Gemini keys can also be entered in the GUI. They remain in process memory and are not written to `.env` by the GUI.
+
+### Optional OS keyring
+
+The app can read keys saved in the operating system credential store. Install the optional package with `python -m pip install keyring`, then select a provider in the UI and click **Save key to OS keyring**. This explicit action stores the key using the OS keyring backend; keys are never saved to plaintext by this feature. `keyring` is not in `requirements.txt` and is imported only when keyring access is requested. Environment variables and existing `.env` settings continue to work.
 
 ### ElevenLabs
 
@@ -575,7 +590,7 @@ Verify that:
 - The voice ID exists in `gemini-voices.json`.
 - The style ID exists in `gemini-styles.json`.
 
-The default model is `gemini-3.8-flash-tts`, and the default voice is `Kore`.
+The default model is `gemini-3.8-flash-tts`, and the default voice is `Kore`. This matches Google's [Text-to-speech generation (TTS), “Single-speaker TTS” and “Supported models” sections](https://ai.google.dev/gemini-api/docs/speech-generation): the REST example uses `gemini-3.8-flash-tts` and `Kore`, and the supported-models table lists that model. The current implementation uses the documented `v1beta/interactions` request format. The migration changes Gemini cache keys once so pre-migration audio is regenerated; Edge and ElevenLabs cache keys are unchanged.
 
 ### ElevenLabs key missing
 
