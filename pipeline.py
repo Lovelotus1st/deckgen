@@ -105,6 +105,35 @@ def build_srt(subtitles):
         cursor = end
     return '\n\n'.join(cues) + ('\n' if cues else '')
 
+
+def build_chapter_outputs(deck, steps):
+    """Return YouTube timestamps and FFmetadata chapters from planned step durations."""
+    timestamps, chapters = [], []
+    cursor_ms = 0
+    for item in steps:
+        step = item['step']
+        slide_index = step['slideIndex']
+        title = deck['slides'][slide_index].get('title') or deck['slides'][slide_index].get('id', 'Slide')
+        if not chapters or chapters[-1]['slide_index'] != slide_index:
+            start = cursor_ms
+            total_seconds = start // 1000
+            hours, remainder = divmod(total_seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            stamp = '%d:%02d:%02d' % (hours, minutes, seconds) if hours else '%d:%02d' % (minutes, seconds)
+            timestamps.append('%s %s' % (stamp, ' '.join(title.split())))
+            chapters.append({'slide_index': slide_index, 'start': start, 'title': title})
+        cursor_ms += max(0, int(round(item['duration'] * 1000)))
+    for index, chapter in enumerate(chapters):
+        chapter['end'] = chapters[index + 1]['start'] if index + 1 < len(chapters) else cursor_ms
+    metadata = [';FFMETADATA1']
+    for chapter in chapters:
+        if chapter['end'] <= chapter['start']:
+            continue
+        safe_title = str(chapter['title']).replace('\\', '\\\\').replace('=', '\\=').replace(';', '\\;').replace('#', '\\#').replace('\n', '\\n')
+        metadata.extend(['[CHAPTER]', 'TIMEBASE=1/1000', 'START=%d' % chapter['start'],
+                         'END=%d' % chapter['end'], 'title=%s' % safe_title])
+    return '\n'.join(timestamps) + ('\n' if timestamps else ''), '\n'.join(metadata) + '\n'
+
 def _tool(name):
     p = shutil.which(name)
     if not p: raise RuntimeError('%s not found on PATH. Install FFmpeg (Windows: winget install Gyan.FFmpeg) and reopen the terminal.' % name)
@@ -375,11 +404,14 @@ def frame_cache_hash(environment_hash, slide, step, show_history, duration,
     })
 
 
-def clip_cache_hash(frame_hash, audio_hash, duration, fps, size):
-    return _signature_hash({
+def clip_cache_hash(frame_hash, audio_hash, duration, fps, size, transition=None):
+    values = {
         'frame': frame_hash, 'audio': audio_hash, 'duration': duration,
         'fps': fps, 'size': size, 'codec': 'libx264-aac',
-    })
+    }
+    if transition and any(transition):
+        values['transition'] = transition
+    return _signature_hash(values)
 
 
 def _render_environment_hash(template, deck, palette, colors, selected_format):
@@ -532,6 +564,12 @@ def _encode_clip(ffmpeg, task, fps, duration, stage_width, stage_height, scale):
         video_input = ['-framerate', str(fps), '-i', str(sequence / '%04d.jpg')]
     size = '%d:%d' % (stage_width * scale, stage_height * scale)
     vf = ('tpad=stop_mode=clone:stop_duration=%.3f,' % duration if task['motion'] != 'off' else '') + 'scale=%s:flags=lanczos,format=yuv420p' % size
+    fade = task.get('fade_duration', 0)
+    if fade:
+        if task.get('fade_in'):
+            vf += ',fade=t=in:st=0:d=%.3f:color=black' % fade
+        if task.get('fade_out'):
+            vf += ',fade=t=out:st=%.3f:d=%.3f:color=black' % (max(0, duration - fade), fade)
     try:
         _run([ffmpeg, '-y', '-loglevel', 'error', *video_input, *audio_input, '-t', '%.3f' % duration,
               '-vf', vf, '-c:v', 'libx264', *([] if task['motion'] != 'off' else ['-tune', 'stillimage']),
@@ -707,7 +745,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     subtitles.append((info['narration'], info['duration']))
                 else:
                     subtitles.append(('', duration))
-                secondary_subtitles.append((step.get('subtitle', ''), info['duration'] or duration))
+                secondary_subtitles.append((step.get('subtitle') or '', info['duration'] or duration))
                 steps.append({'name': name, 'step': step, 'audio': info['audio'], 'audio_hash': info['hash'],
                               'duration': duration, 'narration': info['narration']})
 
@@ -742,8 +780,15 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     environment_hash, deck['slides'][step['slideIndex']], step, visible_steps,
                     duration, motion, fps, scale, [stage_width, stage_height],
                     animation_ms, frame_count, global_start, global_end)
+                video_options = video_settings
+                fade_duration = float(video_options.get('transition_duration', 0.5)) if video_options.get('transition') == 'fade' else 0
+                previous_slide = steps[number - 2]['step']['slideIndex'] if number > 1 else None
+                next_slide = steps[number]['step']['slideIndex'] if number < len(steps) else None
+                fade_in = bool(fade_duration and previous_slide is not None and previous_slide != step['slideIndex'])
+                fade_out = bool(fade_duration and next_slide is not None and next_slide != step['slideIndex'])
+                transition_key = [fade_in, fade_out, fade_duration] if fade_in or fade_out else None
                 clip_hash = clip_cache_hash(
-                    frame_hash, item['audio_hash'], duration, fps, [stage_width * scale, stage_height * scale])
+                    frame_hash, item['audio_hash'], duration, fps, [stage_width * scale, stage_height * scale], transition_key)
                 clip = work_dir / 'clips' / (name + '.mp4')
                 task = {
                     'number': number, 'total': len(steps), 'name': name, 'step': step,
@@ -751,6 +796,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     'audio': str(item['audio']) if item['audio'] else None,
                     'duration': duration, 'frame_count': frame_count, 'frame_hash': frame_hash,
                     'clip_hash': clip_hash, 'motion': motion,
+                    'fade_in': fade_in, 'fade_out': fade_out, 'fade_duration': fade_duration if (fade_in or fade_out) else 0,
                     'global_start': global_start, 'global_end': global_end,
                 }
                 steps[number - 1]['task'] = task
@@ -780,10 +826,15 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     (work_dir / 'plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding='utf-8')
     clip_list = work_dir / 'clips.txt'
     clip_list.write_text(''.join("file 'clips/%s'\n" % clip.name for clip in clips), encoding='utf-8')
+    timestamps, chapter_metadata = build_chapter_outputs(deck, steps)
+    out.with_name(out.stem + '.timestamps.txt').write_text(timestamps, encoding='utf-8')
+    chapter_path = work_dir / 'chapters.ffmeta'
+    chapter_path.write_text(chapter_metadata, encoding='utf-8')
     temp_out = out.with_name(out.stem + '.tmp' + out.suffix)
     log('Assembling MP4?')
     try:
         _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(clip_list),
+              '-i', str(chapter_path), '-map', '0', '-map_metadata', '1', '-map_chapters', '1',
               '-c', 'copy', '-movflags', '+faststart', str(temp_out)])
         os.replace(temp_out, out)
     finally:
@@ -791,7 +842,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
             temp_out.unlink()
     out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
     secondary_path = out.with_name(out.stem + '.2.srt')
-    if any(text.strip() for text, _ in secondary_subtitles):
+    if any((text or '').strip() for text, _ in secondary_subtitles):
         secondary_path.write_text(build_srt(secondary_subtitles), encoding='utf-8')
     elif secondary_path.exists():
         secondary_path.unlink()

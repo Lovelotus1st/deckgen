@@ -256,12 +256,14 @@ def validate_deck(deck):
             fps = video.get('fps', 30)
             if isinstance(fps, bool) or not isinstance(fps, int) or not 1 <= fps <= 120:
                 error('settings.video.fps', 'must be a whole number from 1 to 120')
-            for key, default, allow_zero in (('pad', 0.5, True), ('hold', 1.5, False)):
+            for key, default, allow_zero in (('pad', 0.5, True), ('hold', 1.5, False), ('transition_duration', 0.5, False)):
                 value = video.get(key, default)
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or (not allow_zero and value == 0):
                     error('settings.video.' + key, 'must be a finite %snumber' % ('non-negative ' if allow_zero else 'positive '))
             if 'motion' in video and video['motion'] not in ('reveal', 'full', 'off'):
                 error('settings.video.motion', 'must be reveal, full, or off')
+            if 'transition' in video and video['transition'] not in ('none', 'fade'):
+                error('settings.video.transition', 'must be none or fade')
 
     timeline = deck.get('timeline', [])
     if not isinstance(timeline, list):

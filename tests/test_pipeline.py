@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,6 +26,7 @@ from build import (
 )
 from pipeline import (
     build_srt,
+    build_chapter_outputs,
     edge_tts,
     load_env_file,
     GEMINI_DEFAULT_MODEL,
@@ -50,6 +52,7 @@ from pipeline import (
     run as run_pipeline,
     cached_audio_for_step,
 )
+from export_slides import export_slides
 
 
 class DefaultOutputPathTests(unittest.TestCase):
@@ -80,6 +83,34 @@ class FormatTests(unittest.TestCase):
     def test_rejects_unknown_format(self):
         with self.assertRaisesRegex(ValueError, 'Unknown format'):
             normalize_format('4:3')
+
+    def test_video_transition_setting_validation(self):
+        deck = {'slides': [{'id': 'a', 'title': 'A'}],
+                'settings': {'video': {'transition': 'fade', 'transition_duration': 0.4}}}
+        self.assertEqual(validate_deck(deck), [])
+        deck['settings']['video']['transition'] = 'wipe'
+        self.assertTrue(any('settings.video.transition' in error for error in validate_deck(deck)))
+
+
+class SlideExportTests(unittest.TestCase):
+    def test_playwright_export_captures_each_slide_and_writes_pdf(self):
+        browser, page = MagicMock(), MagicMock()
+        browser.new_page.return_value = page
+        playwright = types.SimpleNamespace(chromium=types.SimpleNamespace(launch=MagicMock(return_value=browser)))
+        manager = MagicMock()
+        manager.__enter__.return_value = playwright
+        sync_api = types.SimpleNamespace(sync_playwright=MagicMock(return_value=manager))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / 'deck.json'
+            source.write_text(json.dumps({'slides': [{'id': 'a', 'title': 'A'}, {'id': 'b', 'title': 'B'}]}), encoding='utf-8')
+            pdf, png = Path(temp_dir) / 'deck.pdf', Path(temp_dir) / 'slides'
+            with patch.dict('sys.modules', {'playwright': types.ModuleType('playwright'),
+                                            'playwright.sync_api': sync_api}), \
+                 patch('export_slides.B.build', return_value=source):
+                export_slides(source, pdf=pdf, png_dir=png)
+        self.assertEqual(page.screenshot.call_count, 2)
+        page.pdf.assert_called_once()
+        browser.close.assert_called_once()
 
 
 class DeckValidationTests(unittest.TestCase):
@@ -237,6 +268,18 @@ class BuildSrtTests(unittest.TestCase):
     def test_empty_cue_advances_time_without_emitting_subtitle(self):
         self.assertEqual(build_srt([('', 1.5), ('नमस्कार।', 2)]),
                          '1\n00:00:01,500 --> 00:00:03,500\nनमस्कार।\n')
+
+    def test_chapter_metadata_and_timestamp_list_follow_slide_durations(self):
+        deck = {'slides': [{'id': 'a', 'title': 'Opening'}, {'id': 'b', 'title': 'The Answer'}]}
+        steps = [
+            {'step': {'slideIndex': 0}, 'duration': 3},
+            {'step': {'slideIndex': 0}, 'duration': 2},
+            {'step': {'slideIndex': 1}, 'duration': 4},
+        ]
+        timestamps, metadata = build_chapter_outputs(deck, steps)
+        self.assertEqual(timestamps, '0:00 Opening\n0:05 The Answer\n')
+        self.assertIn('START=0\nEND=5000\ntitle=Opening', metadata)
+        self.assertIn('START=5000\nEND=9000\ntitle=The Answer', metadata)
 
 
 class TtsProviderTests(unittest.TestCase):

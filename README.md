@@ -5,6 +5,8 @@ Deck Generator is a Windows-friendly, JSON-driven presentation and narrated vide
 - Interactive HTML slide decks.
 - 1080p or 4K MP4 videos with synchronized narration.
 - SRT subtitle files.
+- MP4 chapter markers and a YouTube timestamp list.
+- Optional multi-page PDF and per-slide PNG exports.
 - Per-deck audio, frame, clip, and manifest files.
 
 The application uses Chromium for deterministic slide rendering and FFmpeg for audio conversion and final video assembly.
@@ -35,6 +37,7 @@ The application uses Chromium for deterministic slide rendering and FFmpeg for a
 | `templates/` | CSS templates and template definitions. |
 | `palettes.json` | Available color palettes. |
 | `edge-voices.json` | Edge TTS voice labels and IDs. |
+| `pronunciations.json` | Case-aware whole-word replacements applied to TTS text. |
 | `gemini-voices.json` | Gemini prebuilt voice names. |
 | `gemini-styles.json` | Gemini style labels and prompt instructions. |
 | `.env.example` | Template for local API keys. |
@@ -157,6 +160,16 @@ python pipeline.py deck.json --tts gemini --jobs 4
 - `--motion full`: also keep looping motion active.
 - `--motion off`: fast still rendering.
 - `--jobs 3`: parallel TTS, independent Chromium frame workers, and FFmpeg clip encoders. Set from 1 to 32; the UI offers 1 to 8. The default is three jobs.
+
+Set `settings.video.transition` to `"fade"` to fade to/from black at slide boundaries; `transition_duration` controls the fade in seconds (default 0.5). Chapters are embedded in the MP4 from slide titles, and a YouTube timestamp list is written beside it as `<name>.timestamps.txt`.
+
+Export slide artwork with Playwright's Chromium PDF and screenshot support:
+
+```powershell
+python export_slides.py deck.json --pdf output\deck.pdf --png-dir output\deck_slides
+```
+
+Use either or both flags. PNGs are named `slide-01.png`, etc. The PDF contains one page per slide. This reuses the installed Playwright dependency.
 
 ## API key configuration
 
@@ -377,7 +390,9 @@ Deck settings can select provider defaults:
       "fps": 30,
       "pad": 0.5,
       "hold": 1.5,
-      "motion": "reveal"
+      "motion": "reveal",
+      "transition": "fade",
+      "transition_duration": 0.5
     }
   }
 }
@@ -420,7 +435,7 @@ For every timeline step, the pipeline:
 4. Captures rendered frames or stills.
 5. Creates one MP4 clip per slide step.
 6. Concatenates clips into the final MP4.
-7. Writes the matching SRT subtitle file.
+7. Writes matching SRT subtitle files, a YouTube timestamp list, and slide chapters in the MP4.
 
 Silent text-free steps use generated silent audio only when needed for timing.
 
@@ -446,6 +461,8 @@ For `deck.json`, files are generally written to:
 output/deck.html
 output/deck.mp4
 output/deck.srt
+output/deck.2.srt          # only when second subtitles are configured
+output/deck.timestamps.txt
 output/deck_build/
   deck.html
   plan.json

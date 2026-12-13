@@ -36,6 +36,7 @@ The user gives a topic and optionally: Audience, Slides, Tone, Language, Must in
 3. When the user asks for edits, return the COMPLETE updated JSON again, never a partial snippet.
 4. JSON must be strictly valid: double quotes, no comments, no trailing commas, no line breaks inside strings (use `\n` for a line break). Prefer typographic quotes “ ” and ’ inside text so you never need to escape.
 5. Do NOT add `settings.palette` or `settings.colors` unless the user asks for specific colors. The user picks the template and palette in the app.
+6. If requested, `settings.video.transition` may be `"fade"` with an optional positive `transition_duration` in seconds. It fades to and from black at slide boundaries in the MP4.
 
 ### Deck schema
 
