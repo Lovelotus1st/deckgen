@@ -51,6 +51,7 @@
       "properties": {
         "id": {"type": "string", "minLength": 1}, "title": {"type": "string", "minLength": 1},
         "kicker": {"type": "string"}, "layout": {"enum": ["stack", "split", "center"]},
+        "voice_id": {"type": "string", "minLength": 1}, "language_code": {"type": "string", "minLength": 1},
         "hero": {"type": "object", "required": ["icon"], "properties": {"icon": {"type": "string"}, "caption": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true},
         "left": {"$ref": "#/$defs/blockList"}, "right": {"$ref": "#/$defs/blockList"}, "blocks": {"$ref": "#/$defs/blockList"}
       }, "additionalProperties": true
@@ -68,6 +69,6 @@
       {"type": "object", "required": ["type", "center", "nodes"], "properties": {"type": {"const": "hub"}, "center": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}, "nodes": {"type": "array", "items": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}}, "ref": {"type": "string"}}, "additionalProperties": true},
       {"type": "object", "required": ["type", "nodes"], "properties": {"type": {"const": "diagram"}, "direction": {"enum": ["LR", "TB"]}, "nodes": {"type": "array", "items": {"type": "object", "required": ["id", "label"], "properties": {"id": {"type": "string"}, "label": {"type": "string"}}, "additionalProperties": true}}, "edges": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 3}}, "ref": {"type": "string"}}, "additionalProperties": true}
     ]},
-    "timelineEntry": {"type": "object", "required": ["slide", "steps"], "properties": {"slide": {"oneOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}, "steps": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {"voice": {"type": "string", "minLength": 1}, "show": {"oneOf": [{"type": "string", "const": "all"}, {"type": "array", "items": {"type": "string"}}]}, "hold": {"type": "number", "exclusiveMinimum": 0}}, "additionalProperties": true}}}, "additionalProperties": true}
+    "timelineEntry": {"type": "object", "required": ["slide", "steps"], "properties": {"slide": {"oneOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}, "steps": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {"voice": {"type": "string", "minLength": 1}, "voice_id": {"type": "string", "minLength": 1}, "language_code": {"type": "string", "minLength": 1}, "subtitle": {"type": "string", "minLength": 1}, "show": {"oneOf": [{"type": "string", "const": "all"}, {"type": "array", "items": {"type": "string"}}]}, "hold": {"type": "number", "exclusiveMinimum": 0}}, "additionalProperties": true}}}, "additionalProperties": true}
   }
 }

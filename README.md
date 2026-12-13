@@ -343,6 +343,8 @@ Each timeline step can include:
 - `voice`: text sent to the selected TTS provider.
 - `show`: elements visible during the step.
 - `hold`: minimum duration for the step, in seconds.
+- `voice_id` and `language_code`: optional synthesis overrides for this step. The same fields on a slide are defaults for its steps; step values take precedence. `voice` remains the narration text.
+- `subtitle`: optional text for a second subtitle track, written to `<output-name>.2.srt`.
 
 Common reveal references:
 
@@ -353,6 +355,8 @@ Common reveal references:
 - Custom `ref` values assigned to blocks.
 
 Slides with no timeline entry remain silent.
+
+Pronunciation replacements are configured in the root `pronunciations.json` as a JSON object from original term to spoken form. Matching is case-sensitive, Unicode-aware and whole-word. Replacements affect TTS input only; the primary `.srt` retains the original `voice` text. Slide and step `voice_id`/`language_code` fields override the selected defaults, with step values taking precedence. `language_code` is passed to ElevenLabs; for Edge TTS, choose a language-specific `voice_id`, and Gemini follows the language of its input text.
 
 ### Narration provider settings
 

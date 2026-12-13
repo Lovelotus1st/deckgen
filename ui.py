@@ -203,7 +203,8 @@ class App(tk.Tk):
             except Exception as e:
                 messagebox.showerror('Could not preview', str(e), parent=dlg); return
             webbrowser.open(Path(built).resolve().as_uri() + '?preview=%d,%d' % (slide_index, step_index))
-            narration = P.prepare_tts_text(step.get('voice', '').strip())
+            original_narration = step.get('voice', '').strip()
+            narration = P.prepare_tts_text(P.apply_pronunciations(original_narration, B.pronunciations()))
             if not narration:
                 s.msg.config(text='Step preview opened (no narration on this step).'); return
             settings = deck.get('settings', {}); nar = settings.get('narration', {})
@@ -219,7 +220,10 @@ class App(tk.Tk):
             else:
                 voice = s.edge_voice_labels.get(s.edge_voice.get().strip(), s.edge_voice.get().strip()) or nar.get('edge_voice_id') or P.os.environ.get('EDGE_TTS_VOICE') or P.EDGE_DEFAULT_VOICE
                 model = ''
-            expected = P.tts_cache_hash(provider, voice, model, narration, nar.get('voice_settings'), s.dry.get(), style, nar.get('language_code'))
+            voice, language = P.resolve_tts_overrides(
+                deck, {'slideIndex': slide_index, 'voice_id': step.get('voice_id'),
+                       'language_code': step.get('language_code')}, voice, nar.get('language_code'))
+            expected = P.tts_cache_hash(provider, voice, model, narration, nar.get('voice_settings'), s.dry.get(), style, language)
             work = B.OUTPUT_DIR / (source.stem + '_build')
             audio = P.cached_audio_for_step(work, '%02d_%02d' % (slide_index + 1, step_index + 1), expected)
             if audio:

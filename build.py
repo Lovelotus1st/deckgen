@@ -6,7 +6,7 @@ OUTPUT_DIR = ROOT / 'output'
 SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deck</title><style>\n{css}\n</style></head><body><div id="stage"></div><script>\n{js}\n</script></body></html>'
 KEYS = ['bg', 's1', 's2', 'ln', 'tx', 'mu', 'cyan', 'violet', 'amber', 'green', 'red']
 
-REQUIRED = ['core/engine.js', 'templates/default.css', 'templates/templates.json', 'palettes.json', 'edge-voices.json', 'gemini-voices.json', 'gemini-styles.json']
+REQUIRED = ['core/engine.js', 'templates/default.css', 'templates/templates.json', 'palettes.json', 'edge-voices.json', 'gemini-voices.json', 'gemini-styles.json', 'pronunciations.json']
 
 def default_output_path(json_path, suffix):
     return OUTPUT_DIR / (pathlib.Path(json_path).stem + suffix)
@@ -93,6 +93,21 @@ def gemini_styles():
     return styles
 
 
+def pronunciations():
+    """Return case-sensitive whole-word TTS replacements from pronunciations.json."""
+    data = _json('pronunciations.json')
+    if not isinstance(data, dict):
+        raise ValueError('pronunciations.json must contain a JSON object mapping terms to spoken forms')
+    result = {}
+    for term, spoken in data.items():
+        if not isinstance(term, str) or not term.strip():
+            raise ValueError('Each pronunciation term must be a non-empty string')
+        if not isinstance(spoken, str) or not spoken.strip():
+            raise ValueError('Pronunciation for %r must be a non-empty spoken form' % term)
+        result[term] = spoken
+    return result
+
+
 BLOCK_REQUIRED = {
     'text': ('text',), 'cards': ('items',), 'chain': ('items',),
     'chips': ('items',), 'compare': ('columns',), 'chat': ('messages',),
@@ -140,6 +155,9 @@ def validate_deck(deck):
         for field in ('kicker',):
             if field in slide and not isinstance(slide[field], str):
                 error(path + '.' + field, 'must be a string', context)
+        for field in ('voice_id', 'language_code'):
+            if field in slide and (not isinstance(slide[field], str) or not slide[field].strip()):
+                error(path + '.' + field, 'must be a non-empty string', context)
         if 'hero' in slide:
             hero = slide['hero']
             if not isinstance(hero, dict):
@@ -279,6 +297,9 @@ def validate_deck(deck):
                     continue
                 if 'voice' in step and (not isinstance(step['voice'], str) or not step['voice'].strip()):
                     error(spath + '.voice', 'must be a non-empty string when provided', context)
+                for field in ('voice_id', 'language_code', 'subtitle'):
+                    if field in step and (not isinstance(step[field], str) or not step[field].strip()):
+                        error(spath + '.' + field, 'must be a non-empty string when provided', context)
                 if 'hold' in step and (isinstance(step['hold'], bool) or not isinstance(step['hold'], (int, float)) or not math.isfinite(step['hold']) or step['hold'] <= 0):
                     error(spath + '.hold', 'must be a positive number of seconds', context)
                 show = step.get('show', [])

@@ -86,11 +86,12 @@ Add a top-level `"timeline"` that scripts the narration step by step. Each step 
     "steps": [
       { "voice": "Imagine walking into a dealership…", "show": ["hero"] },
       { "voice": "Sounds impossible, right?",          "show": ["title"] },
-      { "voice": "He told the chatbot to agree.",      "show": ["chat.0", "chat.1"], "hold": 2 }
+      { "voice": "He told the chatbot to agree.",      "show": ["chat.0", "chat.1"], "hold": 2, "subtitle": "Optional translation" }
     ] }
 ]
 ```
-- `voice`: the exact text sent to text-to-speech. `show`: element refs that become visible at this step. Everything shown earlier on the slide stays visible. `hold` (optional): minimum seconds on screen.
+- `voice`: narration text. Pronunciation replacements from `pronunciations.json` affect TTS only; the primary SRT keeps this original text. `show`: element refs that become visible at this step. Everything shown earlier on the slide stays visible. `hold` (optional): minimum seconds on screen.
+- `voice_id` and `language_code` optionally override synthesis settings for this step; the same fields on a slide apply as defaults. Step values take precedence. `subtitle` adds text to the optional second SRT track.
 - **Refs**: `hero` (the splash; visible only during the step that lists it), `title`, `b0`, `b1`, … (the block's position on that slide, counting `left`, then `right`, then `blocks`, starting at 0). Items inside a block are `b0.0`, `b0.1`, … (cards, chain items, chips, compare columns, chat messages, hub nodes, code terminal lines). Special cases: `bN.center` is a hub's center; `bN.0`, `bN.1`, … on a `diagram` are its layers from first to last; on a `code` block `bN` is the editor window and `bN.0…` are the terminal lines. Showing a whole block (`b0`) shows all its items at once.
 - You may give any block or item a readable `"ref"` (for example `"ref": "chat"`, then its messages are `chat.0`, `chat.1`, …). Use this for blocks you refer to often.
 - Every element on a slide must be shown by some step. Anything you forget is shown automatically in the last step. Slides with no timeline entry play silently.

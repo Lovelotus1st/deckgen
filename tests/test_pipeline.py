@@ -30,6 +30,8 @@ from pipeline import (
     GEMINI_DEFAULT_MODEL,
     GEMINI_DEFAULT_VOICE,
     prepare_tts_text,
+    apply_pronunciations,
+    resolve_tts_overrides,
     tts_cache_hash,
     validate_tts_provider,
     TTSProvider,
@@ -156,6 +158,21 @@ class DeckValidationTests(unittest.TestCase):
         self.assertIn('नमस्कार', html)
         self.assertIn('पहिलो', html)
 
+    def test_nepali_survives_json_build_and_srt_unchanged(self):
+        nepali = 'नमस्कार, यो परीक्षण हो।'
+        deck = {'title': 'Nepali', 'slides': [{'id': 'intro', 'title': nepali}],
+                'timeline': [{'slide': 'intro', 'steps': [{'voice': nepali, 'show': ['title']}]}]}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source, output = Path(temp_dir) / 'nepali.json', Path(temp_dir) / 'nepali.html'
+            source.write_text(json.dumps(deck, ensure_ascii=False), encoding='utf-8')
+            loaded = load_deck(source)
+            build_html(source, output)
+            html = output.read_text(encoding='utf-8')
+        self.assertEqual(loaded['timeline'][0]['steps'][0]['voice'], nepali)
+        self.assertIn(nepali, html)
+        self.assertIn(nepali, build_srt([(loaded['timeline'][0]['steps'][0]['voice'], 1.2)]))
+        self.assertNotEqual(apply_pronunciations(nepali, {nepali: 'spoken form'}), nepali)
+
     def test_load_deck_rejects_invalid_json_shape(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / 'deck.json'
@@ -196,6 +213,18 @@ class PrepareTtsTextTests(unittest.TestCase):
     def test_empty_text_stays_empty(self):
         self.assertEqual(prepare_tts_text(' \t\n'), '')
 
+    def test_pronunciations_are_case_sensitive_unicode_whole_words(self):
+        source = 'AI AIs ai NASA nas काठमाडौँ काठमाडौँको'
+        result = apply_pronunciations(source, {'AI': 'A I', 'NASA': 'Nasa', 'काठमाडौँ': 'काठमाण्डौ'})
+        self.assertEqual(result, 'A I AIs ai Nasa nas काठमाण्डौ काठमाडौँको')
+
+    def test_voice_overrides_prefer_step_then_slide_then_defaults(self):
+        deck = {'slides': [{'voice_id': 'slide-voice', 'language_code': 'ne-NP'}]}
+        self.assertEqual(resolve_tts_overrides(deck, {'slideIndex': 0}, 'default', 'en-US'), ('slide-voice', 'ne-NP'))
+        self.assertEqual(resolve_tts_overrides(deck, {'slideIndex': 0, 'voice_id': 'step-voice',
+                                                       'language_code': 'hi-IN'}, 'default', 'en-US'),
+                         ('step-voice', 'hi-IN'))
+
 
 class BuildSrtTests(unittest.TestCase):
     def test_cues_are_sequential_and_use_audio_durations(self):
@@ -204,6 +233,10 @@ class BuildSrtTests(unittest.TestCase):
             '1\n00:00:00,000 --> 00:00:04,320\nWelcome!\n\n'
             '2\n00:00:04,320 --> 00:00:07,420\nThe big idea fits in one line.\n',
         )
+
+    def test_empty_cue_advances_time_without_emitting_subtitle(self):
+        self.assertEqual(build_srt([('', 1.5), ('नमस्कार।', 2)]),
+                         '1\n00:00:01,500 --> 00:00:03,500\nनमस्कार।\n')
 
 
 class TtsProviderTests(unittest.TestCase):

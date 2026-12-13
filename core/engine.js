@@ -38,7 +38,7 @@ const refEls=(root,ref)=>[...root.querySelectorAll('[data-ref="'+String(ref).rep
 const stEls=(root,ref)=>refEls(root,ref).flatMap(e=>e.classList.contains('st')?[e]:[...e.querySelectorAll('.st')]);
 function buildSteps(d,S,warn){const TL={};(d.timeline||[]).forEach(t=>{const k=typeof t.slide=='number'?t.slide:d.slides.findIndex(s=>s.id===t.slide);k<0||!S[k]?warn.push('timeline: unknown slide "'+t.slide+'"'):TL[k]=t.steps||[]});
  return S.map((el,i)=>{const all=[...el.querySelectorAll('.st')],hero=!!el.querySelector('.hero'),tag=d.slides[i].id||i;let steps;
-  if(TL[i]&&TL[i].length){steps=TL[i].map(x=>({voice:x.voice||'',hold:x.hold,show:x.show==='all'?['all']:[].concat(x.show||[])}));const seen=new Set();
+  if(TL[i]&&TL[i].length){steps=TL[i].map(x=>({voice:x.voice||'',voice_id:x.voice_id,language_code:x.language_code,subtitle:x.subtitle,hold:x.hold,show:x.show==='all'?['all']:[].concat(x.show||[])}));const seen=new Set();
    steps.forEach((x,n)=>x.show.forEach(r=>{if(r=='all')return all.forEach(e=>seen.add(e));if(r=='hero')return hero||warn.push(`slide "${tag}" step ${n}: no hero`);const g=stEls(el,r);if(!refEls(el,r).length)warn.push(`slide "${tag}" step ${n}: unknown ref "${r}"`);g.forEach(e=>seen.add(e))}));
    const rest=all.filter(e=>!seen.has(e));if(rest.length){steps[steps.length-1].show.push('all');warn.push(`slide "${tag}": ${rest.length} element(s) never shown, added to the last step`)}}
   else steps=[{show:hero?['hero']:[],voice:'',implicit:1},...all.map(e=>({show:[e.dataset.ref],voice:'',implicit:1}))];
@@ -52,7 +52,7 @@ function start(d){const cfg=d.settings||{},th={...(PRESETS[cfg.palette||cfg.them
   A.slice(0,j+1).forEach((x,n)=>x.show.forEach(r=>{if(r=='hero'){if(n==j)hero=true}else(r=='all'?[...el.querySelectorAll('.st')]:stEls(el,r)).forEach(e=>on.add(e))}));
   if(!ready||i!==cur[0]){S.forEach((s,n)=>s.classList.toggle('on',n==i));el.querySelectorAll('.st').forEach(e=>e.classList.remove('on'));void el.offsetHeight;ready=1}
   S.forEach((s,n)=>s.classList.toggle('on',n==i));el.classList.toggle('hv',hero&&!!el.querySelector('.hero'));el.querySelectorAll('.st').forEach(e=>e.classList.toggle('on',on.has(e)));cur=[i,j];try{history.replaceState(null,'','#'+(i+1))}catch(e){}};
- const plan=()=>S.flatMap((el,i)=>STEPS[i].map((x,j)=>({x,j})).filter(o=>!(o.x.implicit&&!o.x.show.length&&STEPS[i].length>1)).map(({x,j})=>({slide:d.slides[i].id||String(i),slideIndex:i,step:j,voice:x.voice,hold:x.hold??null,show:x.show})));
+const plan=()=>S.flatMap((el,i)=>STEPS[i].map((x,j)=>({x,j})).filter(o=>!(o.x.implicit&&!o.x.show.length&&STEPS[i].length>1)).map(({x,j})=>({slide:d.slides[i].id||String(i),slideIndex:i,step:j,voice:x.voice,voice_id:x.voice_id,language_code:x.language_code,subtitle:x.subtitle,hold:x.hold??null,show:x.show})));
  window.deck={slideCount:S.length,stepCount:i=>STEPS[i].length,showSlide:(i,j=0)=>apply(i,j),showStep:apply,plan,warnings:warn,current:()=>cur.slice(),setInstant:v=>document.body.classList.toggle('noanim',!!v),settings:cfg};
  const inf=a=>a.effect.getComputedTiming().iterations===Infinity,end=a=>a.effect.getComputedTiming().endTime;
  window.deck.motion={A:[],begin(){void document.body.offsetHeight;this.A=document.getAnimations();this.A.forEach(a=>a.pause());return Math.max(0,...this.A.filter(a=>!inf(a)).map(end))},seek(ts,tg){this.A.forEach(a=>{a.currentTime=inf(a)?tg:Math.min(ts,end(a))})}};

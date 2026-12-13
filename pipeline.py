@@ -3,7 +3,7 @@
   python pipeline.py deck.json [-o final.mp4] [-t template] [-p palette] [--dry-run] [--scale 1|2]
 Needs: ffmpeg + ffprobe on PATH, `pip install playwright` + `playwright install chromium`.
 ElevenLabs key: env ELEVENLABS_API_KEY, the UI field, or a prompt. It is never written to disk."""
-import argparse, asyncio, getpass, hashlib, json, math, os, pathlib, queue, random, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import argparse, asyncio, getpass, hashlib, json, math, os, pathlib, queue, random, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import build as B
 
@@ -61,6 +61,33 @@ def prepare_tts_text(text):
     if text and text[-1] not in '.!?:': text += '.'
     return text
 
+
+def _pronunciation_word_char(char):
+    return char == '_' or char.isalnum() or unicodedata.category(char).startswith('M')
+
+
+def apply_pronunciations(text, dictionary):
+    """Apply exact-case, Unicode whole-word replacements to TTS text only."""
+    if not text or not dictionary:
+        return text
+    terms = sorted(dictionary, key=len, reverse=True)
+    pattern = re.compile('|'.join(re.escape(term) for term in terms))
+    def replace(match):
+        start, end = match.span()
+        if start and _pronunciation_word_char(text[start - 1]):
+            return match.group(0)
+        if end < len(text) and _pronunciation_word_char(text[end]):
+            return match.group(0)
+        return dictionary[match.group(0)]
+    return pattern.sub(replace, text)
+
+
+def resolve_tts_overrides(deck, step, default_voice, default_language=None):
+    slide = deck['slides'][step['slideIndex']]
+    voice = step.get('voice_id') or slide.get('voice_id') or default_voice
+    language = step.get('language_code') or slide.get('language_code') or default_language
+    return voice, language
+
 def format_srt_timestamp(milliseconds):
     hours, remainder = divmod(milliseconds, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
@@ -71,10 +98,10 @@ def build_srt(subtitles):
     cues = []; cursor = 0
     for text, duration in subtitles:
         text = ' '.join(text.split())
-        if not text: continue
         end = cursor + max(0, int(round(duration * 1000)))
-        cues.append('%d\n%s --> %s\n%s' % (
-            len(cues) + 1, format_srt_timestamp(cursor), format_srt_timestamp(end), text))
+        if text:
+            cues.append('%d\n%s --> %s\n%s' % (
+                len(cues) + 1, format_srt_timestamp(cursor), format_srt_timestamp(end), text))
         cursor = end
     return '\n\n'.join(cues) + ('\n' if cues else '')
 
@@ -582,11 +609,13 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     html = B.build(source_path, work_dir / 'deck.html', template, palette, colors, selected_format)
     audio_manifest_path = work_dir / 'audio' / 'manifest.json'
     audio_manifest = _read_manifest(audio_manifest_path)
+    pronunciation_map = B.pronunciations()
     render_manifest = RenderManifest(work_dir / 'render-manifest.json')
     environment_hash = _render_environment_hash(template, deck, palette, colors, selected_format)
     audio_jobs = {}
     audio_steps = {}
     subtitles = []
+    secondary_subtitles = []
 
     with sync_playwright() as pw:
         try:
@@ -610,14 +639,16 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
             for number, step in enumerate(plan, 1):
                 name = _step_name(step)
                 narration = step['voice'].strip()
-                text = prepare_tts_text(narration)
+                text = prepare_tts_text(apply_pronunciations(narration, pronunciation_map))
+                step_voice, step_language = resolve_tts_overrides(
+                    deck, step, voice, narration_settings.get('language_code'))
                 if not text:
-                    audio_steps[name] = {'audio': None, 'hash': None, 'duration': None, 'narration': narration}
+                    audio_steps[name] = {'audio': None, 'hash': None, 'duration': None, 'narration': narration,
+                                         'voice_id': step_voice, 'language_code': step_language}
                     continue
                 audio = work_dir / 'audio' / (name + '.mp3')
-                language = narration_settings.get('language_code')
                 audio_hash = tts_engine.cache_key(
-                    voice, model, text, narration_settings.get('voice_settings'), dry_run, gemini_style, language)
+                    step_voice, model, text, narration_settings.get('voice_settings'), dry_run, gemini_style, step_language)
                 cached = audio_manifest.get(name, {}).get('hash') == audio_hash and audio.is_file()
                 if cached:
                     try:
@@ -625,10 +656,12 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     except (RuntimeError, ValueError):
                         cached = False
                 if cached:
-                    audio_steps[name] = {'audio': audio, 'hash': audio_hash, 'duration': duration, 'narration': narration}
+                    audio_steps[name] = {'audio': audio, 'hash': audio_hash, 'duration': duration, 'narration': narration,
+                                         'voice_id': step_voice, 'language_code': step_language}
                     log('[%d/%d] %s audio cached' % (number, len(plan), name))
                 else:
-                    job = {'number': number, 'text': text, 'audio': audio, 'hash': audio_hash, 'narration': narration}
+                    job = {'number': number, 'text': text, 'audio': audio, 'hash': audio_hash, 'narration': narration,
+                           'voice_id': step_voice, 'language_code': step_language}
                     if dry_run:
                         job['silent_seconds'] = max(1.0, len(text.split()) / 2.5)
                     audio_jobs[name] = job
@@ -637,8 +670,8 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                 if dry_run:
                     _create_silent_audio(ffmpeg, job['audio'], job['silent_seconds'])
                 else:
-                    _synthesize_audio(tts_engine, job['text'], key, voice, model, job['audio'],
-                                      narration_settings.get('voice_settings'), narration_settings.get('language_code'),
+                    _synthesize_audio(tts_engine, job['text'], key, job['voice_id'], model, job['audio'],
+                                      narration_settings.get('voice_settings'), job['language_code'],
                                       log, gemini_style)
 
             audio_errors = []
@@ -656,7 +689,8 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                             audio_manifest[name] = {'hash': job['hash'], 'duration': duration}
                             _atomic_json(audio_manifest_path, audio_manifest)
                             audio_steps[name] = {'audio': job['audio'], 'hash': job['hash'], 'duration': duration,
-                                                 'narration': job['narration']}
+                                                 'narration': job['narration'], 'voice_id': job['voice_id'],
+                                                 'language_code': job['language_code']}
                         except Exception as e:
                             audio_errors.append((name, e))
                 if audio_errors:
@@ -671,6 +705,9 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                 if info['audio']:
                     duration = max(info['duration'] + pad, float(step['hold'] or 0))
                     subtitles.append((info['narration'], info['duration']))
+                else:
+                    subtitles.append(('', duration))
+                secondary_subtitles.append((step.get('subtitle', ''), info['duration'] or duration))
                 steps.append({'name': name, 'step': step, 'audio': info['audio'], 'audio_hash': info['hash'],
                               'duration': duration, 'narration': info['narration']})
 
@@ -753,6 +790,11 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
         if temp_out.exists():
             temp_out.unlink()
     out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
+    secondary_path = out.with_name(out.stem + '.2.srt')
+    if any(text.strip() for text, _ in secondary_subtitles):
+        secondary_path.write_text(build_srt(secondary_subtitles), encoding='utf-8')
+    elif secondary_path.exists():
+        secondary_path.unlink()
     log('Done: %s' % out)
     return out
 
