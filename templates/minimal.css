@@ -1,0 +1,9 @@
+:root{color-scheme:light}
+#stage{background:var(--bg)}
+h1,h3,.hc{font-family:Arial,"Helvetica Neue",sans-serif;font-weight:700;letter-spacing:-.055em}
+h1{font-size:96px}.k{font-size:22px;text-transform:uppercase;letter-spacing:.16em}
+.card,.lk,.chat,.stat,.hn,.chip,.n{border-radius:0;box-shadow:none;background:var(--s1)}
+.card{border:1px solid var(--ln);border-top:3px solid var(--c);padding:32px}
+.lk,.chat,.stat,.hn,.chip,.n{border:1px solid var(--ln)}
+.ib{border-radius:0}.bub.u{background:var(--tx);color:var(--bg)}
+.stat{border-top:8px solid var(--c)}.ide{border-radius:0;box-shadow:0 12px 32px rgba(0,0,0,.12)}

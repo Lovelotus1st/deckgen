@@ -1,0 +1,6 @@
+#stage{background:radial-gradient(760px 560px at 78% 18%,color-mix(in srgb,var(--cyan) 22%,transparent),transparent 70%),linear-gradient(135deg,var(--bg),color-mix(in srgb,var(--bg) 82%,#082b3a))}
+#stage:after{content:"";position:absolute;width:520px;height:520px;right:-180px;bottom:-220px;border:2px solid color-mix(in srgb,var(--cyan) 32%,transparent);border-radius:50%;box-shadow:0 0 0 90px color-mix(in srgb,var(--cyan) 3%,transparent),0 0 0 180px color-mix(in srgb,var(--cyan) 2%,transparent)}
+h1{letter-spacing:-.04em;text-shadow:0 10px 38px color-mix(in srgb,var(--cyan) 18%,transparent)}
+.card,.lk,.chat,.stat,.hn,.chip{border-radius:18px;box-shadow:0 24px 60px rgba(0,20,30,.38)}
+.card{border-top-width:3px;border-radius:18px 18px 34px 18px}
+.ib{border-radius:18px}.bub.u{color:#03191d}

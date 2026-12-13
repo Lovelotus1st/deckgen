@@ -1,0 +1,6 @@
+:root{--mono:Consolas,"Cascadia Code","SFMono-Regular",monospace}
+#stage{background-color:var(--bg);background-image:linear-gradient(color-mix(in srgb,var(--ln) 72%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--ln) 72%,transparent) 1px,transparent 1px),linear-gradient(color-mix(in srgb,var(--ln) 28%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--ln) 28%,transparent) 1px,transparent 1px);background-size:80px 80px,80px 80px,20px 20px,20px 20px}
+h1,h3,.k,.hc,.card h3,.stat b{font-family:var(--mono)}h1{font-weight:600}.k{text-transform:uppercase}
+.card,.lk,.chat,.stat,.hn,.chip{border:2px solid var(--ln);border-radius:0;box-shadow:none;background:color-mix(in srgb,var(--s1) 88%,transparent)}
+.card{border-top:6px double var(--c)}.ib,.n,.bub{border-radius:0}
+.ide{border-radius:0}.bar,.tabs{font-family:var(--mono)}

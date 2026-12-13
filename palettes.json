@@ -3,4 +3,7 @@
 "ocean":{"bg":"#04121c","s1":"#0a2233","s2":"#10324a","ln":"#1d4a68","tx":"#e6f4ff","mu":"#7fa6c0","cyan":"#35e0e0","violet":"#6f9bff","amber":"#ffd166","green":"#4be3a0","red":"#ff7a8a"},
 "sunset":{"bg":"#160b14","s1":"#24121f","s2":"#321a2b","ln":"#50293f","tx":"#fff1ea","mu":"#c79aa6","cyan":"#ff9e7a","violet":"#e879b9","amber":"#ffc857","green":"#8fe388","red":"#ff5d73"},
 "forest":{"bg":"#08130d","s1":"#10231a","s2":"#17332a","ln":"#28503f","tx":"#eaf7ee","mu":"#84ad98","cyan":"#5fe0c0","violet":"#a3e635","amber":"#f5c451","green":"#4ade80","red":"#fb7185"},
-"paper":{"bg":"#f6f3ec","s1":"#ffffff","s2":"#efeae0","ln":"#d9d2c3","tx":"#1d2433","mu":"#5f6b85","cyan":"#0e7fa8","violet":"#6a4fd8","amber":"#c77700","green":"#12865a","red":"#c9334f"}}
+"paper":{"bg":"#f6f3ec","s1":"#ffffff","s2":"#efeae0","ln":"#d9d2c3","tx":"#1d2433","mu":"#5f6b85","cyan":"#0e7fa8","violet":"#6a4fd8","amber":"#c77700","green":"#12865a","red":"#c9334f"},
+"blueprint":{"bg":"#091e42","s1":"#102e63","s2":"#173b78","ln":"#7fb0de","tx":"#f7fbff","mu":"#b0c9e8","cyan":"#68d8ff","violet":"#a8a9ff","amber":"#ffd166","green":"#73e6bd","red":"#ff8d9d"},
+"terminal":{"bg":"#071108","s1":"#0b170d","s2":"#102116","ln":"#31533b","tx":"#d7ffd9","mu":"#88b091","cyan":"#62e6ee","violet":"#b8a1ff","amber":"#f0c674","green":"#66e37a","red":"#ff7b7b"},
+"minimal":{"bg":"#f4f4f1","s1":"#ffffff","s2":"#e9e9e4","ln":"#d2d2cb","tx":"#171717","mu":"#686862","cyan":"#2f6f91","violet":"#6a5c91","amber":"#9a6a20","green":"#47785a","red":"#9b4c4c"}}

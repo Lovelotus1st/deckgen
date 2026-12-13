@@ -1,0 +1,10 @@
+:root{--term:Consolas,"Cascadia Code","Courier New",monospace}
+html,body,#stage{background:var(--bg)}
+h1,h3,.hc,.k,p,.card,.lk,.chat,.stat,.hn,.chip,.n{font-family:var(--term)}
+h1{font-weight:600;letter-spacing:-.08em;text-transform:uppercase}
+h1:before{content:"> ";color:var(--green)}.k{color:var(--amber);text-transform:uppercase}
+.card,.lk,.chat,.stat,.hn,.chip{border-radius:4px;border-style:dashed;box-shadow:0 0 24px color-mix(in srgb,var(--green) 8%,transparent)}
+.card{border-top:3px solid var(--c)}
+.ib,.n,.bub{border-radius:3px;font-family:var(--term)}
+.bub.u{background:var(--green);color:#061007}.stat b{font-family:var(--term)}
+.ide{border-radius:4px}.bar i{display:none}.bar span:before{content:"$ "}

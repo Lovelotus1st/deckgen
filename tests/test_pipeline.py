@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from build import OUTPUT_DIR, default_output_path, edge_voices, gemini_voices, gemini_styles
+from build import (
+    OUTPUT_DIR,
+    default_output_path,
+    edge_voices,
+    gemini_voices,
+    gemini_styles,
+    palettes,
+    templates,
+)
 from pipeline import (
     build_srt,
     edge_tts,
@@ -20,6 +28,16 @@ from pipeline import (
 class DefaultOutputPathTests(unittest.TestCase):
     def test_outputs_are_rooted_in_ignored_output_directory(self):
         self.assertEqual(default_output_path(Path('deck.json'), '.mp4'), OUTPUT_DIR / 'deck.mp4')
+
+
+class TemplateRegistryTests(unittest.TestCase):
+    def test_every_template_has_css_and_a_valid_palette(self):
+        template_root = Path(__file__).resolve().parents[1] / 'templates'
+        palette_names = set(palettes())
+        for name, config in templates().items():
+            with self.subTest(template=name):
+                self.assertTrue((template_root / f'{name}.css').is_file() or name == 'default')
+                self.assertIn(config['palette'], palette_names)
 
 
 class PrepareTtsTextTests(unittest.TestCase):

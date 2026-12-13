@@ -1,0 +1,6 @@
+#stage{background:radial-gradient(800px 600px at 12% 88%,color-mix(in srgb,var(--red) 22%,transparent),transparent 68%),radial-gradient(760px 520px at 100% 0,color-mix(in srgb,var(--violet) 28%,transparent),transparent 66%),var(--bg)}
+h1,h3,.hc{font-family:Georgia,"Times New Roman",serif;font-weight:700}
+h1{background:linear-gradient(100deg,var(--tx),var(--amber));-webkit-background-clip:text;background-clip:text;color:transparent}
+.card,.lk,.chat,.stat,.hn,.chip{border-radius:8px 34px 8px 34px;box-shadow:0 18px 50px rgba(40,10,30,.30)}
+.card{border-top-width:5px}.ib{border-radius:50% 50% 50% 18px}
+.bub.u{background:var(--amber);color:#32140d}.stat,.hn.mid{box-shadow:0 0 70px color-mix(in srgb,var(--amber) 18%,transparent)}

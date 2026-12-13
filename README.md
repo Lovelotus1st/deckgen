@@ -373,6 +373,10 @@ Provider values passed by the UI or CLI override matching deck settings.
 Templates are listed in `templates/templates.json`.
 Template CSS lives in `templates/<name>.css`.
 
+Built-in styles include the clean `default`, glowing `aurora`, editorial `paper`, aquatic `ocean`,
+warm `sunset`, organic `forest`, technical `blueprint`, command-line `terminal`, and quiet
+monochrome `minimal` templates.
+
 Palettes are stored in `palettes.json`. Palette overrides can be supplied through the UI or CLI.
 
 To add a template:

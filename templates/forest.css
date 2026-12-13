@@ -1,0 +1,7 @@
+#stage{background:radial-gradient(700px 620px at 100% 100%,color-mix(in srgb,var(--green) 18%,transparent),transparent 68%),linear-gradient(145deg,var(--bg),color-mix(in srgb,var(--bg) 88%,#153c24))}
+#stage:before{content:"";position:absolute;inset:0;z-index:0;background:radial-gradient(circle at 12px 12px,color-mix(in srgb,var(--green) 12%,transparent) 2px,transparent 3px) 0 0/48px 48px}
+.s{z-index:1}
+h1{font-family:Georgia,"Times New Roman",serif;letter-spacing:-.04em}.k{color:var(--green)}
+.card,.lk,.chat,.stat,.hn,.chip{border-radius:42px 42px 18px 42px;box-shadow:0 24px 55px rgba(5,30,14,.28)}
+.card{border-left:4px solid var(--c);border-top:1px solid var(--ln)}
+.ib{border-radius:28px 28px 28px 8px}.bub.u{background:var(--green);color:#09210f}
