@@ -48,7 +48,7 @@ The application uses Chromium for deterministic slide rendering and FFmpeg for a
 
 ## Requirements
 
-- Windows
+- Windows, macOS, or Linux
 - Python 3.10 or newer
 - Chromium installed through Playwright
 - FFmpeg and FFprobe on `PATH`
@@ -73,7 +73,42 @@ ffmpeg -version
 ffprobe -version
 ```
 
+### macOS and Linux
+
+Use Python 3.10 or newer and install FFmpeg with the platform package manager:
+
+```sh
+# macOS
+brew install ffmpeg
+
+# Debian or Ubuntu
+sudo apt update && sudo apt install ffmpeg
+```
+
+Create a virtual environment, install the Python requirements, and install Playwright Chromium:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+On Linux, install the browser's system libraries with `python -m playwright install --with-deps chromium`. Run `python build.py deck.json`, `python pipeline.py deck.json --dry-run`, or `python ui.py` when Tk is installed and a desktop session is available.
+
 No API key is required for Edge TTS or dry runs.
+
+### Docker CLI
+
+The Docker image supports command-line HTML and MP4 builds only. It does not include or run the Tkinter desktop UI. Build the image and mount the deck folder plus its output folder:
+
+```sh
+docker build -t deckgen .
+docker run --rm -v "$PWD:/work" -v "$PWD/output:/app/output" deckgen build.py /work/deck.json -o /work/output/deck.html
+docker run --rm -v "$PWD:/work" -v "$PWD/output:/app/output" deckgen pipeline.py /work/deck.json -o /work/output/deck.mp4 --dry-run
+```
+
+The output mount keeps manifests and cached assets available between runs. Pass provider keys with Docker environment options when needed; they are not copied into the image.
 
 ## Quick start
 

@@ -173,7 +173,9 @@ def build_assembly_command(ffmpeg, clip_list, chapter_path, output_path, music=N
 
 def _tool(name):
     p = shutil.which(name)
-    if not p: raise RuntimeError('%s not found on PATH. Install FFmpeg (Windows: winget install Gyan.FFmpeg) and reopen the terminal.' % name)
+    if not p:
+        install_hint = ' (Windows: winget install Gyan.FFmpeg; macOS: brew install ffmpeg; Debian/Ubuntu: sudo apt install ffmpeg)' if name in ('ffmpeg', 'ffprobe') else ''
+        raise RuntimeError('%s not found on PATH.%s' % (name, install_hint))
     return p
 
 def _run(cmd):

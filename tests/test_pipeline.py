@@ -51,6 +51,7 @@ from pipeline import (
     frame_cache_hash,
     clip_cache_hash,
     _render_environment_hash,
+    _run,
     run as run_pipeline,
     cached_audio_for_step,
 )
@@ -132,6 +133,14 @@ class SlideExportTests(unittest.TestCase):
         self.assertEqual(page.screenshot.call_count, 2)
         page.pdf.assert_called_once()
         browser.close.assert_called_once()
+
+
+class CrossPlatformCommandTests(unittest.TestCase):
+    def test_posix_subprocess_does_not_receive_windows_creation_flags(self):
+        with patch('pipeline.os.name', 'posix'), patch('pipeline.subprocess.run') as run_process:
+            run_process.return_value.returncode = 0
+            _run(['ffmpeg', '-version'])
+        self.assertEqual(run_process.call_args.kwargs, {'capture_output': True, 'text': True})
 
 
 class DeckValidationTests(unittest.TestCase):
