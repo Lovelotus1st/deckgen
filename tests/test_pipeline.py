@@ -1,4 +1,7 @@
 import asyncio
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +17,9 @@ from build import (
     templates,
     FORMATS,
     normalize_format,
+    load_deck,
+    validate_deck,
+    build as build_html,
 )
 from pipeline import (
     build_srt,
@@ -55,6 +61,110 @@ class FormatTests(unittest.TestCase):
     def test_rejects_unknown_format(self):
         with self.assertRaisesRegex(ValueError, 'Unknown format'):
             normalize_format('4:3')
+
+
+class DeckValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.deck = {
+            'title': 'Nepali sample',
+            'slides': [{
+                'id': 'intro', 'title': 'नमस्कार',
+                'blocks': [{'type': 'cards', 'ref': 'ideas', 'items': [
+                    {'title': 'पहिलो', 'text': 'उदाहरण', 'ref': 'first'}
+                ]}],
+            }],
+            'timeline': [{'slide': 'intro', 'steps': [
+                {'voice': 'नमस्कार।', 'show': ['title']},
+                {'voice': 'पहिलो उदाहरण।', 'show': ['first']},
+            ]}],
+        }
+
+    def test_accepts_valid_deck_and_custom_refs(self):
+        self.assertEqual(validate_deck(self.deck), [])
+
+    def test_reports_unknown_type_missing_fields_duplicate_ids_and_bad_refs(self):
+        deck = {
+            'slides': [
+                {'id': 'same', 'title': 'First', 'blocks': [{'type': 'mystery'}]},
+                {'id': 'same', 'title': 'Second'},
+            ],
+            'timeline': [{'slide': 'missing', 'steps': [
+                {'voice': '  ', 'show': ['b99']},
+            ]}],
+        }
+        errors = '\n'.join(validate_deck(deck))
+        for expected in (
+            'slides[0].blocks[0].type', 'unknown block type',
+            'slides[1].id', 'duplicates slides[0].id',
+            'timeline[0].slide', 'timeline[0].steps[0].voice',
+            'timeline[0].steps[0].show[0]',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, errors)
+
+    def test_reports_missing_block_fields_and_unknown_show_refs_with_context(self):
+        deck = {
+            'slides': [{'id': 'intro', 'title': 'Hello', 'blocks': [{'type': 'text'}]}],
+            'timeline': [{'slide': 'intro', 'steps': [{'show': ['not-a-ref']}]}],
+        }
+        errors = '\n'.join(validate_deck(deck))
+        self.assertIn('slide \'intro\' slides[0].blocks[0].text: must be a non-empty string', errors)
+        self.assertIn('slide \'intro\' step 1 timeline[0].steps[0].show[0]', errors)
+
+    def test_reports_invalid_settings_with_paths(self):
+        deck = dict(self.deck)
+        deck['settings'] = {'format': '4:3', 'autoplay': 0, 'palette': 'missing', 'colors': {'cyan': 'blue'},
+                            'video': {'fps': 0, 'motion': 'bounce'}}
+        errors = '\n'.join(validate_deck(deck))
+        for expected in ('settings.format', 'settings.autoplay', 'settings.palette', 'settings.colors.cyan',
+                         'settings.video.fps', 'settings.video.motion'):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, errors)
+
+    def test_load_deck_runs_validator_and_keeps_devanagari(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'deck.json'
+            path.write_text(json.dumps(self.deck, ensure_ascii=False), encoding='utf-8')
+            loaded = load_deck(path)
+        self.assertEqual(loaded['slides'][0]['title'], 'नमस्कार')
+        self.assertEqual(loaded['timeline'][0]['steps'][0]['voice'], 'नमस्कार।')
+
+    def test_html_build_keeps_devanagari_text(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / 'deck.json'
+            output = Path(temp_dir) / 'deck.html'
+            source.write_text(json.dumps(self.deck, ensure_ascii=False), encoding='utf-8')
+            build_html(source, output)
+            html = output.read_text(encoding='utf-8')
+        self.assertIn('नमस्कार', html)
+        self.assertIn('पहिलो', html)
+
+    def test_load_deck_rejects_invalid_json_shape(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'deck.json'
+            path.write_text('{"slides": []}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'slides: must be a non-empty array'):
+                load_deck(path)
+
+    def test_accepts_legacy_numeric_timeline_slide_index(self):
+        deck = dict(self.deck)
+        deck['timeline'] = [{'slide': 0, 'steps': [{'show': ['title']}]}]
+        self.assertEqual(validate_deck(deck), [])
+
+    def test_html_cli_returns_nonzero_with_path_for_invalid_deck(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'invalid.json'
+            path.write_text(json.dumps({'slides': [{'id': 'intro', 'title': 'Hello', 'blocks': [{'type': 'unknown'}]}]}), encoding='utf-8')
+            script = Path(__file__).resolve().parents[1] / 'build.py'
+            result = subprocess.run([sys.executable, str(script), str(path)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('slides[0].blocks[0].type', result.stderr)
+
+    def test_editor_schema_is_valid_json_and_documents_runtime_independence(self):
+        schema_path = Path(__file__).resolve().parents[1] / 'deck.schema.json'
+        schema = json.loads(schema_path.read_text(encoding='utf-8'))
+        self.assertIn('slides', schema['properties'])
+        self.assertIn('Runtime validation is implemented in build.py', schema['description'])
 
 
 class PrepareTtsTextTests(unittest.TestCase):

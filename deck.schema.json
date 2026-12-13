@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deck Generator deck",
+  "description": "Editor assistance only. Runtime validation is implemented in build.py.",
+  "type": "object",
+  "required": ["slides"],
+  "properties": {
+    "title": {"type": "string"},
+    "settings": {
+      "type": "object",
+      "properties": {
+        "autoplay": {"type": "number", "exclusiveMinimum": 0},
+        "palette": {"type": "string"},
+        "theme": {"type": "string"},
+        "format": {"enum": ["16:9", "9:16", "16x9", "9x16"]},
+        "narration": {"type": "object", "properties": {
+          "edge_voice_id": {"type": "string", "minLength": 1}, "voice_id": {"type": "string", "minLength": 1},
+          "model_id": {"type": "string", "minLength": 1}, "gemini_voice": {"type": "string", "minLength": 1},
+          "gemini_model": {"type": "string", "minLength": 1}, "gemini_style": {"type": "string", "minLength": 1},
+          "language_code": {"type": "string", "minLength": 1}, "voice_settings": {"type": "object"}
+        }, "additionalProperties": true},
+        "video": {"type": "object", "properties": {
+          "fps": {"type": "integer", "minimum": 1, "maximum": 120},
+          "pad": {"type": "number", "minimum": 0}, "hold": {"type": "number", "exclusiveMinimum": 0},
+          "motion": {"enum": ["reveal", "full", "off"]}
+        }, "additionalProperties": true},
+        "colors": {"type": "object", "properties": {
+          "bg": {"$ref": "#/$defs/color"}, "s1": {"$ref": "#/$defs/color"},
+          "s2": {"$ref": "#/$defs/color"}, "ln": {"$ref": "#/$defs/color"},
+          "tx": {"$ref": "#/$defs/color"}, "mu": {"$ref": "#/$defs/color"},
+          "cyan": {"$ref": "#/$defs/color"}, "violet": {"$ref": "#/$defs/color"},
+          "amber": {"$ref": "#/$defs/color"}, "green": {"$ref": "#/$defs/color"},
+          "red": {"$ref": "#/$defs/color"}
+        }, "additionalProperties": false}
+      },
+      "additionalProperties": true
+    },
+    "slides": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/slide"}},
+    "timeline": {"type": "array", "items": {"$ref": "#/$defs/timelineEntry"}}
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+    "textItem": {"oneOf": [
+      {"type": "string"},
+      {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "ref": {"type": "string"}, "status": {"type": "string"}, "key": {"type": "boolean"}}, "additionalProperties": true}
+    ]},
+    "chainItem": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "icon": {"type": "string"}, "status": {"enum": ["ok", "bad"]}, "ref": {"type": "string"}}, "additionalProperties": true},
+    "slide": {
+      "type": "object", "required": ["id", "title"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "title": {"type": "string", "minLength": 1},
+        "kicker": {"type": "string"}, "layout": {"enum": ["stack", "split", "center"]},
+        "hero": {"type": "object", "required": ["icon"], "properties": {"icon": {"type": "string"}, "caption": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true},
+        "left": {"$ref": "#/$defs/blockList"}, "right": {"$ref": "#/$defs/blockList"}, "blocks": {"$ref": "#/$defs/blockList"}
+      }, "additionalProperties": true
+    },
+    "blockList": {"type": "array", "items": {"$ref": "#/$defs/block"}},
+    "block": {"oneOf": [
+      {"type": "object", "required": ["type", "text"], "properties": {"type": {"const": "text"}, "text": {"type": "string"}, "size": {"type": "number", "minimum": 28, "maximum": 60}, "muted": {"type": "boolean"}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "items"], "properties": {"type": {"const": "cards"}, "cols": {"type": "integer"}, "items": {"type": "array", "items": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "text": {"type": "string"}, "icon": {"type": "string"}, "color": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "items"], "properties": {"type": {"const": "chain"}, "items": {"type": "array", "items": {"$ref": "#/$defs/chainItem"}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "items"], "properties": {"type": {"const": "chips"}, "items": {"type": "array", "items": {"$ref": "#/$defs/textItem"}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "columns"], "properties": {"type": {"const": "compare"}, "columns": {"type": "array", "items": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "steps": {"type": "array", "items": {"$ref": "#/$defs/textItem"}}, "ref": {"type": "string"}}, "additionalProperties": true}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "messages"], "properties": {"type": {"const": "chat"}, "messages": {"type": "array", "items": {"type": "object", "required": ["from", "text"], "properties": {"from": {"enum": ["user", "bot"]}, "text": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "value"], "properties": {"type": {"const": "stat"}, "value": {"type": ["string", "number"]}, "label": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "code"], "properties": {"type": {"const": "code"}, "code": {"type": "string"}, "terminal": {"type": "array", "items": {"type": "string"}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "center", "nodes"], "properties": {"type": {"const": "hub"}, "center": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}, "nodes": {"type": "array", "items": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "ref": {"type": "string"}}, "additionalProperties": true}}, "ref": {"type": "string"}}, "additionalProperties": true},
+      {"type": "object", "required": ["type", "nodes"], "properties": {"type": {"const": "diagram"}, "direction": {"enum": ["LR", "TB"]}, "nodes": {"type": "array", "items": {"type": "object", "required": ["id", "label"], "properties": {"id": {"type": "string"}, "label": {"type": "string"}}, "additionalProperties": true}}, "edges": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 3}}, "ref": {"type": "string"}}, "additionalProperties": true}
+    ]},
+    "timelineEntry": {"type": "object", "required": ["slide", "steps"], "properties": {"slide": {"oneOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}, "steps": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {"voice": {"type": "string", "minLength": 1}, "show": {"oneOf": [{"type": "string", "const": "all"}, {"type": "array", "items": {"type": "string"}}]}, "hold": {"type": "number", "exclusiveMinimum": 0}}, "additionalProperties": true}}}, "additionalProperties": true}
+  }
+}

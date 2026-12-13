@@ -94,7 +94,7 @@ class App(tk.Tk):
         row(19, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
         s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=20, column=1, pady=8, sticky='ew', padx=8)
         s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=21, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(21, weight=1)
-        s.msg = ttk.Label(f, text='Choose a JSON file to begin.'); s.msg.grid(row=22, column=0, columnspan=3, sticky='w')
+        s.msg = ttk.Label(f, text='Choose a JSON file to begin.', wraplength=680, justify='left'); s.msg.grid(row=22, column=0, columnspan=3, sticky='w')
         for v in (s.json, s.tpl, s.pal): v.trace_add('write', lambda *_: s.changed())
         s.tts_provider.trace_add('write', lambda *_: s.switch_tts_provider())
         s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw())
@@ -129,8 +129,15 @@ class App(tk.Tk):
     def pname(s): return None if s.pal.get() == AUTO else s.pal.get()
     def colors(s): return B.resolve_colors(s.tpl.get(), s.pname(), s.deck(), s.over)[1]
     def changed(s):
-        s.desc.config(text=B.templates()[s.tpl.get()]['desc']); ok = s.deck() is not None
+        s.desc.config(text=B.templates()[s.tpl.get()]['desc'])
+        validation_error = ''
+        try: deck = B.load_deck(s.json.get().strip()) if s.json.get().strip() else None
+        except ValueError as e: deck = None; validation_error = str(e)
+        ok = deck is not None
         s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
+        if validation_error: s.msg.config(text=validation_error)
+        elif not ok: s.msg.config(text='Choose a JSON file to begin.')
+        elif s.msg.cget('text').startswith('Deck validation failed:'): s.msg.config(text='Deck is valid.')
         if ok:
             p = Path(s.json.get().strip())
             if not s.out.get(): s.out.set(str(B.default_output_path(p, '.html')))
@@ -159,6 +166,8 @@ class App(tk.Tk):
 
     # ---- narrated MP4 (runs in a worker thread; the key only lives in this process) ----
     def make_video(s):
+        try: B.load_deck(s.json.get().strip())
+        except ValueError as e: messagebox.showerror('Deck validation failed', str(e)); return
         tts_provider = {
             'ElevenLabs': 'elevenlabs',
             'Gemini': 'gemini',

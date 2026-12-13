@@ -308,6 +308,14 @@ A deck has a title, slides, and an optional timeline:
 }
 ```
 
+### Deck validation and editor schema
+
+`build.py` validates deck JSON before creating HTML. The MP4 pipeline validates it before locating FFmpeg or launching Chromium, and the UI shows validation messages before enabling either build action. Errors include the JSON path and, for slide/timeline problems, the slide and step.
+
+Validation checks required slide and block fields, known block types, unique slide IDs, timeline slide IDs and reveal references (`hero`, `title`, block/item indexes, and custom `ref` values), non-empty voice text when supplied, and supported settings such as `format`, `autoplay`, palette names, and colors. Silent timeline steps may omit `voice`.
+
+The hand-written [deck.schema.json](deck.schema.json) provides editor autocomplete; the runtime validator does not load or depend on it. To enable VS Code autocomplete, add `"$schema": "./deck.schema.json"` to a deck JSON file. The `$schema` property is optional and safe to omit.
+
 ### Supported slide block types
 
 | Type | Purpose |

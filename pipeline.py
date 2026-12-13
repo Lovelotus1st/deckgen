@@ -188,6 +188,8 @@ def _synthesize_audio(provider, text, key, voice, model, path, voice_settings, l
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
         dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9'):
     tts_provider = validate_tts_provider(tts_provider)
+    # Fail on deck errors before locating tools, starting Chromium or synthesizing audio.
+    B.load_deck(json_path)
     ffmpeg, ffprobe = _tool('ffmpeg'), _tool('ffprobe')
     try: from playwright.sync_api import sync_playwright
     except ImportError: raise RuntimeError('Playwright missing. Run:  pip install playwright   then   playwright install chromium')
@@ -304,4 +306,4 @@ if __name__ == '__main__':
     a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9', help='slide aspect ratio (default: 16:9)')
     a.add_argument('--dry-run', action='store_true', help='silent placeholder audio, no ElevenLabs credits used'); x = a.parse_args(); B.check_install()
     try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format)
-    except RuntimeError as e: sys.exit('ERROR: ' + str(e))
+    except (RuntimeError, ValueError) as e: a.error(str(e))
