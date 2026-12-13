@@ -36,3 +36,47 @@ pre{padding:26px 34px;font:30px/1.55 "Cascadia Code",Consolas,"SF Mono",monospac
 #pick{position:absolute;inset:0;display:grid;place-items:center;font-size:28px;color:var(--mu)}
 @media (prefers-reduced-motion:reduce){.st{transition:none}.hub line,.dg .ed{animation:none}}
 body.noanim *,body.noanim *:before,body.noanim *:after{transition:none!important;animation:none!important}
+
+/* 9:16 portrait format */
+body.format-9x16 #stage{width:1080px;height:1920px}
+body.format-9x16 .s{padding:100px 64px;gap:34px}
+body.format-9x16 .k{font-size:24px}
+body.format-9x16 h1{font-size:68px}
+body.format-9x16 .ctr h1{font-size:108px}
+body.format-9x16 h3{font-size:30px}
+body.format-9x16 p{font-size:24px;line-height:1.35}
+body.format-9x16 .hero{gap:18px}
+body.format-9x16 .he{font-size:220px}
+body.format-9x16 .hc{font-size:58px;padding:0 48px}
+body.format-9x16 .split{grid-template-columns:1fr;gap:30px}
+body.format-9x16 .col{gap:20px}
+body.format-9x16 .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+body.format-9x16 .grid[style*="--n:1"]{grid-template-columns:1fr}
+body.format-9x16 .grid[style*="--n:3"],body.format-9x16 .grid[style*="--n:4"],body.format-9x16 .grid[style*="--n:5"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+body.format-9x16 .card{border-radius:20px;padding:24px;gap:10px}
+body.format-9x16 .ib{width:58px;height:58px;border-radius:16px;font-size:30px}
+body.format-9x16 .chain{flex-direction:column;gap:18px}
+body.format-9x16 .lk{min-height:150px;padding:18px 16px;font-size:24px}
+body.format-9x16 .lk+.lk:before{content:"⌄";left:50%;top:-20px;transform:translateX(-50%)}
+body.format-9x16 .lk .big{font-size:48px}
+body.format-9x16 .chips{gap:12px}
+body.format-9x16 .chip{padding:12px 18px;font-size:22px}
+body.format-9x16 .chat{padding:22px;gap:14px}
+body.format-9x16 .bub{max-width:88%;padding:14px 18px;font-size:24px}
+body.format-9x16 .stat{padding:28px}
+body.format-9x16 .stat b{font-size:120px}
+body.format-9x16 .stat span{font-size:24px}
+body.format-9x16 .ide{max-height:1120px}
+body.format-9x16 .bar{font-size:18px;padding:12px 16px}
+body.format-9x16 .tabs{font-size:18px}
+body.format-9x16 pre{padding:18px 22px;font-size:22px;line-height:1.45}
+body.format-9x16 .term{font-size:20px;padding:14px 22px}
+body.format-9x16 .hub{height:1280px}
+body.format-9x16 .hn{width:230px;font-size:22px;padding:12px 16px}
+body.format-9x16 .hn.mid{width:280px;font-size:28px}
+body.format-9x16 .hn small{font-size:18px}
+body.format-9x16 .hn.mid .em,body.format-9x16 .hn.mid .ic{font-size:64px}
+body.format-9x16 .dg{max-height:1280px}
+body.format-9x16 .dn{font-size:32px;border-radius:16px;padding:0 14px}
+body.format-9x16 .dn b{font-size:24px}
+body.format-9x16 .dn small{font-size:18px}

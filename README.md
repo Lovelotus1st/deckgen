@@ -99,6 +99,7 @@ In the GUI:
 
 ```powershell
 python build.py deck.json -o output\deck.html -t default -p agents
+python build.py deck.json -o output\deck-portrait.html -t default --format 9:16
 ```
 
 Useful options:
@@ -107,6 +108,7 @@ Useful options:
 - `-t`: template name.
 - `-p`: palette name.
 - `-c`: one or more color overrides, for example `cyan=#00ffee violet=#b86cff`.
+- `--format`: `16:9` or `9:16` output aspect ratio.
 
 ### Command line: MP4
 

@@ -20,7 +20,7 @@ stat:(b,r)=>`<div class="stat st"${dr(r)} style="--c:${col(b.color||'amber')}"><
 code:(b,r)=>`<div class="ide st"${dr(r)}><div class="bar"><i></i><i></i><i></i><span>${esc(b.title||'')}</span></div><div class="tabs">${(b.tabs||[b.file]).filter(Boolean).map((t,j)=>`<span class="${t==b.file||(!b.file&&!j)?'act':''}">${esc(t)}</span>`).join('')}</div><pre>${hl(b.code)}</pre>${b.terminal?`<div class="term">${b.terminal.map((l,j)=>`<div class="st"${dr(r+'.'+j)}>${rich(l)}</div>`).join('')}</div>`:''}</div>`,
 hub:(b,r)=>{const n=b.nodes.length,P=i=>{const a=-Math.PI/2+i*2*Math.PI/n;return[50+(b.rx||40)*Math.cos(a),50+(b.ry||40)*Math.sin(a)]};
  return`<div class="hub"${dr(r)}><svg viewBox="0 0 100 100" preserveAspectRatio="none">${b.nodes.map((_,i)=>`<line x1="50" y1="50" x2="${P(i)[0]}" y2="${P(i)[1]}"/>`).join('')}</svg><div class="hn mid st"${dr(b.center.ref||r+'.center')} style="left:50%;top:50%">${ic(b.center.icon)}${rich(b.center.title)}<small>${rich(b.center.text||'')}</small></div>${b.nodes.map((x,i)=>`<div class="hn st"${dr(x.ref||r+'.'+i)} style="left:${P(i)[0]}%;top:${P(i)[1]}%">${ic(x.icon)} ${rich(x.title)}<small>${rich(x.text||'')}</small></div>`).join('')}</div>`},
-diagram:(b,r)=>{const N=b.nodes,E=b.edges||[],id=Object.fromEntries(N.map(n=>[n.id,n])),W=280,H=120,V=b.direction=='TB';N.forEach(n=>n.l=0);
+diagram:(b,r,portrait=false)=>{const N=b.nodes,E=b.edges||[],id=Object.fromEntries(N.map(n=>[n.id,n])),W=280,H=120,V=b.direction=='TB'||portrait;N.forEach(n=>n.l=0);
  for(let q=0;q<N.length;q++)E.forEach(([a,c])=>{if(id[c].l<id[a].l+1&&id[a].l<N.length)id[c].l=id[a].l+1});
  const by={};N.forEach(n=>(by[n.l]??=[]).push(n));const Ls=Object.keys(by).map(Number).sort((a,c)=>a-c),mk=Math.max(...Ls.map(l=>by[l].length));
  Ls.forEach(l=>by[l].forEach((n,k)=>{const o=k+(mk-by[l].length)/2;n.x=V?o*(W+60):l*(W+130);n.y=V?l*(H+90):o*(H+40)}));
@@ -30,7 +30,7 @@ diagram:(b,r)=>{const N=b.nodes,E=b.edges||[],id=Object.fromEntries(N.map(n=>[n.
   return`<path class="ed" d="${p}" marker-end="url(#ah)"/>${t?`<text x="${(x1+x2)/2}" y="${(y1+y2)/2-12}" text-anchor="middle">${esc(t)}</text>`:''}`};
  const node=n=>`<foreignObject x="${n.x}" y="${n.y}" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="dn" style="--c:${col(n.color)}">${n.icon?ic(n.icon,1):''}<div><b>${rich(n.label)}</b>${n.sub?`<small>${rich(n.sub)}</small>`:''}</div></div></foreignObject>`;
  return`<svg class="dg"${dr(r)} viewBox="-6 -6 ${vw+12} ${vh+12}"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8e9acb"/></marker></defs>${Ls.map(l=>`<g class="st"${dr(r+'.'+l)}>${E.filter(e=>id[e[1]].l==l).map(edge).join('')}${by[l].map(node).join('')}</g>`).join('')}</svg>`}};
-const slideHTML=s=>{let n=0;const bl=a=>(a||[]).map(b=>{const k=n++;return B[b.type]?B[b.type](b,b.ref||'b'+k):`<p>Unknown block: ${esc(b.type)}</p>`}).join('');
+const slideHTML=(s,portrait=false)=>{let n=0;const bl=a=>(a||[]).map(b=>{const k=n++;return B[b.type]?B[b.type](b,b.ref||'b'+k,portrait):`<p>Unknown block: ${esc(b.type)}</p>`}).join('');
  const body=s.layout=='split'?`<div class="split"><div class="col">${bl(s.left)}</div><div class="col">${bl(s.right)}</div></div>${bl(s.blocks)}`:bl(s.blocks);
  return`<section class="s ${s.layout=='center'?'ctr':''}" id="${esc(s.id||'')}">${s.hero?`<div class="hero"${dr('hero')}><span class="he">${ic(s.hero.icon,1)}</span><span class="hc">${rich(s.hero.caption||'')}</span></div>`:''}${s.kicker?`<div class="k">${rich(s.kicker)}</div>`:''}${s.title?`<h1 class="st"${dr('title')}>${rich(s.title)}</h1>`:''}${body}</section>`};
 /* ---- steps & timeline ---- */
@@ -44,7 +44,9 @@ function buildSteps(d,S,warn){const TL={};(d.timeline||[]).forEach(t=>{const k=t
   else steps=[{show:hero?['hero']:[],voice:'',implicit:1},...all.map(e=>({show:[e.dataset.ref],voice:'',implicit:1}))];
   return steps})}
 function start(d){const cfg=d.settings||{},th={...(PRESETS[cfg.palette||cfg.theme]||{}),...(cfg.colors||{})};for(const k in th)document.documentElement.style.setProperty('--'+k,th[k]);
- document.title=d.title||'Deck';const stage=document.getElementById('stage');stage.innerHTML=d.slides.map(slideHTML).join('');
+ const format=cfg.format||'16:9',portrait=format==='9:16';
+ document.body.classList.toggle('format-9x16',portrait);
+ document.title=d.title||'Deck';const stage=document.getElementById('stage');stage.innerHTML=d.slides.map(s=>slideHTML(s,portrait)).join('');
  const S=[...stage.querySelectorAll('section.s')],warn=[],STEPS=buildSteps(d,S,warn);let cur=[0,0],timer=null,ready=0;
  const apply=(i,j)=>{i=Math.max(0,Math.min(S.length-1,i|0));const A=STEPS[i];j=j==='last'?A.length-1:Math.max(0,Math.min(A.length-1,j|0));const el=S[i],on=new Set();let hero=false;
   A.slice(0,j+1).forEach((x,n)=>x.show.forEach(r=>{if(r=='hero'){if(n==j)hero=true}else(r=='all'?[...el.querySelectorAll('.st')]:stEls(el,r)).forEach(e=>on.add(e))}));
@@ -57,7 +59,7 @@ function start(d){const cfg=d.settings||{},th={...(PRESETS[cfg.palette||cfg.them
  window.showSlide=window.deck.showSlide;window.showStep=window.deck.showStep;
  const stop=()=>{clearInterval(timer);timer=null},play=()=>{stop();timer=setInterval(next,cfg.autoplay||2500)};
  const next=()=>{const[i,j]=cur;j<STEPS[i].length-1?apply(i,j+1):i<S.length-1?apply(i+1,0):stop()},prev=()=>{const[i,j]=cur;j>0?apply(i,j-1):i>0&&apply(i-1,'last')};
- const fit=()=>{const z=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform=`translate(${(innerWidth-1920*z)/2}px,${(innerHeight-1080*z)/2}px) scale(${z})`};
+ const fit=()=>{const width=portrait?1080:1920,height=portrait?1920:1080;stage.style.width=width+'px';stage.style.height=height+'px';const z=Math.min(innerWidth/width,innerHeight/height);stage.style.transform=`translate(${(innerWidth-width*z)/2}px,${(innerHeight-height*z)/2}px) scale(${z})`};
  addEventListener('resize',fit);fit();
  addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown',' ','Enter','PageDown'].includes(e.key)){e.preventDefault();next()}else if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();prev()}else if(e.key=='p')timer?stop():play();else if(e.key=='f')document.documentElement.requestFullscreen?.()});
  addEventListener('click',e=>e.clientX<innerWidth*.12?prev():next());

@@ -13,7 +13,7 @@ class App(tk.Tk):
         super().__init__(); s.title('Deck Generator'); s.minsize(700, 700); s.over = {}; s.q = queue.Queue(); s.busy = False
         V = lambda v='': tk.StringVar(value=v)
         s.json, s.out, s.mp4, s.tpl, s.pal = V(), V(), V(), V('default'), V(AUTO)
-        s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion = V(), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals')
+        s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion, s.format = V(), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals'), V('16:9')
         s.gemini_voice, s.gemini_model = V(P.GEMINI_DEFAULT_VOICE), V(P.GEMINI_DEFAULT_MODEL)
         s.gemini_style = V('Natural')
         s.gemini_key = V(P.gemini_api_key() or '')
@@ -86,9 +86,10 @@ class App(tk.Tk):
         )
         s.gemini_style_label.grid(row=16, column=0, sticky='w', pady=4)
         s.gemini_style_box.grid(row=16, column=1, sticky='ew', padx=8)
-        rf = ttk.Frame(f); rf.columnconfigure((0, 1), weight=1)
-        ttk.Combobox(rf, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=8).grid(row=0, column=0, sticky='ew', padx=(0, 6))
-        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=1, sticky='ew'); row(17, 'Resolution / motion', rf)
+        rf = ttk.Frame(f); rf.columnconfigure((0, 1, 2), weight=1)
+        ttk.Combobox(rf, textvariable=s.format, values=['16:9', '9:16'], state='readonly', width=8).grid(row=0, column=0, sticky='ew', padx=(0, 6))
+        ttk.Combobox(rf, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=8).grid(row=0, column=1, sticky='ew', padx=(0, 6))
+        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=2, sticky='ew'); row(17, 'Format / resolution / motion', rf)
         ttk.Checkbutton(f, text='Dry run: silent placeholder audio, uses no credits', variable=s.dry).grid(row=18, column=1, sticky='w', padx=8)
         row(19, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
         s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=20, column=1, pady=8, sticky='ew', padx=8)
@@ -151,7 +152,7 @@ class App(tk.Tk):
         p = filedialog.asksaveasfilename(defaultextension=ext, filetypes=[(name, '*' + ext)])
         if p: var.set(p)
     def generate(s):
-        try: o = B.build(s.json.get().strip(), s.out.get().strip() or None, s.tpl.get(), s.pname(), s.over)
+        try: o = B.build(s.json.get().strip(), s.out.get().strip() or None, s.tpl.get(), s.pname(), s.over, s.format.get())
         except Exception as e: messagebox.showerror('Could not generate', str(e)); return
         s.msg.config(text='Created ' + str(o))
         if s.open.get(): webbrowser.open(Path(o).resolve().as_uri())
@@ -185,7 +186,7 @@ class App(tk.Tk):
         a = dict(json_path=s.json.get().strip(), out=s.mp4.get().strip() or None, template=s.tpl.get(), palette=s.pname(), colors=dict(s.over),
                  api_key=api_key or None, voice=voice, model=model or None,
                  dry_run=s.dry.get(), scale=2 if s.scale.get() == '4K' else 1, motion=MOTION[s.motion.get()],
-                 tts_provider=tts_provider, gemini_style=gemini_style)
+                 tts_provider=tts_provider, gemini_style=gemini_style, format=s.format.get())
         s.busy = True; s.vb.config(state='disabled'); s.msg.config(text='Working…'); s.put('--- start ---')
         threading.Thread(target=s.work, args=(a,), daemon=True).start()
     def work(s, a):

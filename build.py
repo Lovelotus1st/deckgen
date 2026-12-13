@@ -109,12 +109,27 @@ def resolve_colors(template='default', palette=None, deck=None, colors=None):
     if name not in P: raise ValueError('Unknown palette "%s" (have: %s)' % (name, ', '.join(P)))
     return name, {**P[name], **s.get('colors', {}), **(colors or {})}
 
-def build(json_path, out=None, template='default', palette=None, colors=None):
+FORMATS = {
+    '16:9': (1920, 1080),
+    '9:16': (1080, 1920),
+    '16x9': (1920, 1080),
+    '9x16': (1080, 1920),
+}
+
+def normalize_format(value=None, deck=None):
+    value = value or (deck or {}).get('settings', {}).get('format') or '16:9'
+    key = str(value).strip().lower().replace('-', ':').replace(' ', '')
+    if key in ('16:9', '16x9'): return '16:9'
+    if key in ('9:16', '9x16'): return '9:16'
+    raise ValueError('Unknown format "%s" (have: 16:9, 9:16)' % value)
+
+def build(json_path, out=None, template='default', palette=None, colors=None, format=None):
     T = templates()
     if template not in T: raise ValueError('Unknown template "%s" (have: %s)' % (template, ', '.join(T)))
     deck = load_deck(json_path)
     name, cols = resolve_colors(template, palette, deck, colors)
-    deck.setdefault('settings', {}).update(palette=name, colors=cols)
+    selected_format = normalize_format(format, deck)
+    deck.setdefault('settings', {}).update(palette=name, colors=cols, format=selected_format)
     css = (ROOT / 'templates/default.css').read_text(encoding='utf-8')   # base is always included
     if template != 'default': css += '\n' + (ROOT / ('templates/%s.css' % template)).read_text(encoding='utf-8')
     js = (ROOT / 'core/engine.js').read_text(encoding='utf-8').replace('/*DECK*/null', json.dumps(deck, ensure_ascii=False).replace('</', '<\\/'))
@@ -126,5 +141,6 @@ def build(json_path, out=None, template='default', palette=None, colors=None):
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('json'); a.add_argument('-o'); a.add_argument('-t', default='default'); a.add_argument('-p')
     a.add_argument('-c', nargs='*', default=[], help='color overrides, e.g. cyan=#ff00aa')
+    a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9')
     check_install(); x = a.parse_args()
-    print('wrote', build(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c)))
+    print('wrote', build(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), x.format))

@@ -186,12 +186,14 @@ def _synthesize_audio(provider, text, key, voice, model, path, voice_settings, l
         edge_tts(text, voice, path, log)
 
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
-        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None):
+        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9'):
     tts_provider = validate_tts_provider(tts_provider)
     ffmpeg, ffprobe = _tool('ffmpeg'), _tool('ffprobe')
     try: from playwright.sync_api import sync_playwright
     except ImportError: raise RuntimeError('Playwright missing. Run:  pip install playwright   then   playwright install chromium')
     deck = B.load_deck(json_path); S = deck.get('settings', {}); nar = S.get('narration', {}); vid = S.get('video', {})
+    selected_format = B.normalize_format(format, deck)
+    stage_width, stage_height = B.FORMATS[selected_format]
     if tts_provider == 'elevenlabs':
         voice = voice or nar.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
         model = model or nar.get('model_id') or DEFAULT_MODEL
@@ -217,12 +219,12 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     jp = pathlib.Path(json_path); out = pathlib.Path(out) if out else B.default_output_path(jp, '.mp4')
     out.parent.mkdir(parents=True, exist_ok=True)
     wd = B.OUTPUT_DIR / (jp.stem + '_build'); [(wd / d).mkdir(parents=True, exist_ok=True) for d in ('audio', 'frames', 'clips')]
-    log('Building deck HTML…'); html = B.build(jp, wd / 'deck.html', template, palette, colors)
+    log('Building deck HTML…'); html = B.build(jp, wd / 'deck.html', template, palette, colors, selected_format)
     mf_path = wd / 'audio' / 'manifest.json'; mf = json.loads(mf_path.read_text()) if mf_path.is_file() else {}
     with sync_playwright() as pw:
         try: br = pw.chromium.launch()
         except Exception as e: raise RuntimeError('Could not start Chromium (%s). Run:  playwright install chromium' % str(e).splitlines()[0])
-        page = br.new_page(viewport={'width': 1920, 'height': 1080}, device_scale_factor=scale)
+        page = br.new_page(viewport={'width': stage_width, 'height': stage_height}, device_scale_factor=scale)
         page.goto(html.resolve().as_uri()); page.wait_for_function('window.deck'); page.evaluate('deck.setInstant(%s)' % ('true' if motion == 'off' else 'false'))
         plan = page.evaluate('deck.plan()')
         for w in page.evaluate('deck.warnings'): log('⚠ ' + w)
@@ -269,7 +271,8 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     subtitles.append((narration, d))
                     dur = max(d + pad, float(p['hold'] or 0))
                 page.evaluate('([i,j])=>deck.showStep(i,j)', [p['slideIndex'], p['step']]); page.evaluate('document.fonts.ready')
-                img = wd / 'frames' / (name + '.png'); seq = None; size = '%d:%d' % (1920 * scale, 1080 * scale)
+                img = wd / 'frames' / (name + '.png'); seq = None
+                size = '%d:%d' % (stage_width * scale, stage_height * scale)
                 if motion == 'off': page.wait_for_timeout(60); page.screenshot(path=str(img))
                 else:   # step the page's own CSS animations frame by frame (deterministic, no screen recording)
                     T = page.evaluate('deck.motion.begin()'); seek = 'a=>deck.motion.seek(a[0],a[1])'
@@ -298,6 +301,7 @@ if __name__ == '__main__':
     a.add_argument('-c', nargs='*', default=[]); a.add_argument('--voice'); a.add_argument('--model');     a.add_argument('--tts', choices=['edge', 'elevenlabs', 'gemini'], default='edge', help='TTS provider (default: edge)')
     a.add_argument('--gemini-style', choices=[style_id for _, style_id, _ in B.gemini_styles()], default='natural', help='Gemini speaking style')
     a.add_argument('--scale', type=int, default=1, choices=[1, 2]); a.add_argument('--motion', choices=['reveal', 'full', 'off'], help='reveal=animate each reveal (default), full=animate the whole step, off=stills')
+    a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9', help='slide aspect ratio (default: 16:9)')
     a.add_argument('--dry-run', action='store_true', help='silent placeholder audio, no ElevenLabs credits used'); x = a.parse_args(); B.check_install()
-    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style)
+    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format)
     except RuntimeError as e: sys.exit('ERROR: ' + str(e))

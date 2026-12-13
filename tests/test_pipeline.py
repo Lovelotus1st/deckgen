@@ -12,6 +12,8 @@ from build import (
     gemini_styles,
     palettes,
     templates,
+    FORMATS,
+    normalize_format,
 )
 from pipeline import (
     build_srt,
@@ -38,6 +40,21 @@ class TemplateRegistryTests(unittest.TestCase):
             with self.subTest(template=name):
                 self.assertTrue((template_root / f'{name}.css').is_file() or name == 'default')
                 self.assertIn(config['palette'], palette_names)
+
+
+class FormatTests(unittest.TestCase):
+    def test_supported_formats_have_exact_stage_dimensions(self):
+        self.assertEqual(FORMATS['16:9'], (1920, 1080))
+        self.assertEqual(FORMATS['9:16'], (1080, 1920))
+
+    def test_format_aliases_normalize_to_registry_names(self):
+        self.assertEqual(normalize_format('16x9'), '16:9')
+        self.assertEqual(normalize_format('9x16'), '9:16')
+        self.assertEqual(normalize_format(' 9:16 '), '9:16')
+
+    def test_rejects_unknown_format(self):
+        with self.assertRaisesRegex(ValueError, 'Unknown format'):
+            normalize_format('4:3')
 
 
 class PrepareTtsTextTests(unittest.TestCase):
