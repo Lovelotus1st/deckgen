@@ -147,6 +147,7 @@ Other video options:
 python pipeline.py deck.json --dry-run --scale 2 --motion reveal
 python pipeline.py deck.json --tts edge --motion full
 python pipeline.py deck.json --tts edge --motion off
+python pipeline.py deck.json --tts gemini --jobs 4
 ```
 
 - `--scale 1`: 1080p.
@@ -154,6 +155,7 @@ python pipeline.py deck.json --tts edge --motion off
 - `--motion reveal`: animate reveal effects and hold.
 - `--motion full`: also keep looping motion active.
 - `--motion off`: fast still rendering.
+- `--jobs 3`: parallel TTS, independent Chromium frame workers, and FFmpeg clip encoders. Set from 1 to 32; the UI offers 1 to 8. The default is three jobs.
 
 ## API key configuration
 
@@ -425,7 +427,9 @@ Audio caching is stored in:
 output/<deck-name>_build/audio/manifest.json
 ```
 
-An audio file is reused when its text, provider, voice, model, style, voice settings, and dry-run state match.
+An audio file is reused when its text, provider, voice, model, style, voice settings, and dry-run state match. ElevenLabs `language_code` also participates in its cache key when set; older jobs without a language code keep their existing cache keys.
+
+Frame and clip outputs are tracked per step in `render-manifest.json` inside the deck's build folder. A rerun reuses completed clips, or reuses matching frames and encodes only the clip when needed. The manifest is updated atomically as work finishes, so interrupted builds resume from the last completed step outputs. Animated JPEG frame sequences are retained in `frames/` to allow clip-only retries; change a slide, reveal list, hold, narration, voice settings, output format, or rendering options to invalidate only affected step outputs.
 
 Delete one step's MP3 or clear the build folder to force regeneration.
 

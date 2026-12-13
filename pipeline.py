@@ -3,8 +3,8 @@
   python pipeline.py deck.json [-o final.mp4] [-t template] [-p palette] [--dry-run] [--scale 1|2]
 Needs: ffmpeg + ffprobe on PATH, `pip install playwright` + `playwright install chromium`.
 ElevenLabs key: env ELEVENLABS_API_KEY, the UI field, or a prompt. It is never written to disk."""
-import argparse, asyncio, getpass, hashlib, json, os, pathlib, random, shutil, subprocess, sys, time, urllib.error, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import argparse, asyncio, getpass, hashlib, json, math, os, pathlib, queue, random, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import build as B
 
 DEFAULT_VOICE, DEFAULT_MODEL = 'JBFqnCBsd6RMkjVDRZzb', 'eleven_multilingual_v2'   # values from ElevenLabs' docs example
@@ -46,10 +46,15 @@ def gemini_style_prompt(style_id):
             return prompt
     return ''
 
-def tts_cache_hash(provider, voice, model, text, voice_settings, dry_run, style=None):
-    return hashlib.sha1(json.dumps([
+def tts_cache_hash(provider, voice, model, text, voice_settings, dry_run, style=None, language=None):
+    values = [
         provider, voice, model if provider in ('elevenlabs', 'gemini') else '', text, voice_settings, dry_run, style or ''
-    ]).encode()).hexdigest()
+    ]
+    # Keep hashes for existing no-language jobs stable; only distinguish when the
+    # selected synthesis engine actually receives a language parameter.
+    if provider == 'elevenlabs' and language:
+        values.append(language)
+    return hashlib.sha1(json.dumps(values).encode()).hexdigest()
 
 def prepare_tts_text(text):
     text = text.strip()
@@ -205,8 +210,8 @@ class TTSProvider:
     def list_voices(self, key=None):
         raise NotImplementedError
 
-    def cache_key(self, voice, model, text, voice_settings=None, dry_run=False, style=None):
-        return tts_cache_hash(self.name, voice, model, text, voice_settings, dry_run, style)
+    def cache_key(self, voice, model, text, voice_settings=None, dry_run=False, style=None, language=None):
+        return tts_cache_hash(self.name, voice, model, text, voice_settings, dry_run, style, language)
 
 
 class EdgeTTSProvider(TTSProvider):
@@ -294,119 +299,453 @@ def _synthesize_audio(provider, text, key, voice, model, path, voice_settings, l
     provider_impl.synthesize(
         text, key, voice, model, path, voice_settings, language, gemini_style, log)
 
+
+def _atomic_json(path, data):
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent,
+                                         prefix=path.name + '.', suffix='.tmp', delete=False) as f:
+            temp_path = pathlib.Path(f.name)
+            json.dump(data, f, indent=1, ensure_ascii=False)
+        os.replace(temp_path, path)
+    finally:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+
+
+def _read_manifest(path):
+    try:
+        value = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _signature_hash(value):
+    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), default=str)
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
+
+
+def frame_cache_hash(environment_hash, slide, step, show_history, duration,
+                     motion, fps, scale, stage, animation_ms, frame_count, global_start, global_end):
+    visual_step = {key: step.get(key) for key in ('slideIndex', 'step', 'show', 'hold')}
+    return _signature_hash({
+        'environment': environment_hash, 'slide': slide, 'step': visual_step, 'show_history': show_history,
+        'duration': duration, 'motion': motion, 'fps': fps, 'scale': scale,
+        'stage': stage, 'animation_ms': animation_ms, 'frame_count': frame_count,
+        'global_start': global_start, 'global_end': global_end,
+    })
+
+
+def clip_cache_hash(frame_hash, audio_hash, duration, fps, size):
+    return _signature_hash({
+        'frame': frame_hash, 'audio': audio_hash, 'duration': duration,
+        'fps': fps, 'size': size, 'codec': 'libx264-aac',
+    })
+
+
+def _render_environment_hash(template, deck, palette, colors, selected_format):
+    _, resolved_colors = B.resolve_colors(template, palette, deck, colors)
+    css_paths = [B.ROOT / 'templates' / 'default.css']
+    if template != 'default':
+        css_paths.append(B.ROOT / 'templates' / ('%s.css' % template))
+    assets = [(path.name, path.read_bytes().decode('utf-8')) for path in css_paths]
+    assets.append(('engine.js', (B.ROOT / 'core' / 'engine.js').read_bytes().decode('utf-8')))
+    autoplay = deck.get('settings', {}).get('autoplay')
+    return _signature_hash({'assets': assets, 'colors': resolved_colors, 'format': selected_format, 'autoplay': autoplay})
+
+
+class RenderManifest:
+    """Thread-safe, atomically persisted per-step frame and clip checkpoints."""
+    def __init__(self, path):
+        self.path = pathlib.Path(path)
+        self.entries = _read_manifest(self.path)
+        self.lock = threading.Lock()
+
+    def get(self, name):
+        with self.lock:
+            entry = self.entries.get(name, {})
+            return dict(entry) if isinstance(entry, dict) else {}
+
+    def update(self, name, **values):
+        with self.lock:
+            entry = self.entries.setdefault(name, {})
+            if not isinstance(entry, dict):
+                entry = self.entries[name] = {}
+            entry.update(values)
+            _atomic_json(self.path, self.entries)
+
+
+def _step_name(step):
+    return '%02d_%02d' % (step['slideIndex'] + 1, step['step'] + 1)
+
+
+def _audio_duration(ffprobe, audio):
+    duration = float(_run([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(audio)]).strip())
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError('Audio has an invalid duration: %s' % audio)
+    return duration
+
+
+def _create_silent_audio(ffmpeg, path, seconds):
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono',
+          '-t', '%.2f' % seconds, '-c:a', 'libmp3lame', str(path)])
+
+
+def _frame_outputs_valid(wd, name, motion, frame_count, manifest_entry, frame_hash):
+    if manifest_entry.get('frame_hash') != frame_hash:
+        return False
+    if not (pathlib.Path(wd) / 'frames' / (name + '.png')).is_file():
+        return False
+    if motion == 'off':
+        return True
+    sequence = pathlib.Path(wd) / 'frames' / name
+    return sequence.is_dir() and all((sequence / ('%04d.jpg' % i)).is_file() for i in range(1, frame_count + 1))
+
+
+def _capture_frame(page, task, fps, motion):
+    name, step = task['name'], task['step']
+    page.evaluate('([i,j])=>deck.showStep(i,j)', [step['slideIndex'], step['step']])
+    page.evaluate('document.fonts.ready')
+    image_path = pathlib.Path(task['image'])
+    if motion == 'off':
+        page.wait_for_timeout(60)
+        page.screenshot(path=str(image_path))
+        return
+    sequence = pathlib.Path(task['sequence'])
+    if sequence.exists():
+        shutil.rmtree(sequence, ignore_errors=True)
+    sequence.mkdir(parents=True, exist_ok=True)
+    animation_ms = page.evaluate('deck.motion.begin()')
+    seek = 'a=>deck.motion.seek(a[0],a[1])'
+    frame_count = max(task['frame_count'], 1)
+    for frame in range(frame_count):
+        elapsed = frame * 1000.0 / fps
+        page.evaluate(seek, [min(elapsed, animation_ms), task['global_start'] + elapsed])
+        page.screenshot(path=str(sequence / ('%04d.jpg' % (frame + 1))), type='jpeg', quality=92)
+    page.evaluate(seek, [animation_ms, task['global_end']])
+    page.screenshot(path=str(image_path))
+
+
+def _capture_frame_workers(tasks, html, stage_width, stage_height, scale, fps, motion, jobs, manifest, log):
+    if not tasks:
+        return
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        raise RuntimeError('Playwright missing. Run:  pip install playwright   then   playwright install chromium')
+    work = queue.Queue()
+    for task in tasks:
+        work.put(task)
+    for _ in range(min(jobs, len(tasks))):
+        work.put(None)
+    failures = []
+    failures_lock = threading.Lock()
+
+    def worker():
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                raise RuntimeError('Could not start Chromium (%s). Run:  playwright install chromium' % str(e).splitlines()[0])
+            try:
+                page = browser.new_page(viewport={'width': stage_width, 'height': stage_height}, device_scale_factor=scale)
+                page.goto(pathlib.Path(html).resolve().as_uri())
+                page.wait_for_function('window.deck')
+                page.evaluate('deck.setInstant(%s)' % ('true' if motion == 'off' else 'false'))
+                while True:
+                    task = work.get()
+                    if task is None:
+                        break
+                    try:
+                        _capture_frame(page, task, fps, motion)
+                        manifest.update(task['name'], frame_hash=task['frame_hash'], frame_count=task['frame_count'])
+                        log('[%d/%d] %s frame cached' % (task['number'], task['total'], task['name']))
+                    except Exception as e:
+                        with failures_lock:
+                            failures.append((task['name'], e))
+            finally:
+                browser.close()
+
+    with ThreadPoolExecutor(max_workers=min(jobs, len(tasks))) as pool:
+        futures = [pool.submit(worker) for _ in range(min(jobs, len(tasks)))]
+        for future in as_completed(futures):
+            future.result()
+    if failures:
+        name, error = failures[0]
+        raise RuntimeError('Frame capture failed for %s: %s' % (name, error)) from error
+
+
+def _encode_clip(ffmpeg, task, fps, duration, stage_width, stage_height, scale):
+    clip = pathlib.Path(task['clip'])
+    temp_clip = clip.with_name(clip.stem + '.tmp' + clip.suffix)
+    image = pathlib.Path(task['image'])
+    sequence = pathlib.Path(task['sequence'])
+    audio = task.get('audio')
+    if audio:
+        audio_input = ['-i', str(audio)]
+    else:
+        audio_input = ['-f', 'lavfi', '-t', '%.3f' % duration, '-i', 'anullsrc=r=44100:cl=stereo']
+    if task['motion'] == 'off':
+        video_input = ['-loop', '1', '-framerate', str(fps), '-i', str(image)]
+    else:
+        video_input = ['-framerate', str(fps), '-i', str(sequence / '%04d.jpg')]
+    size = '%d:%d' % (stage_width * scale, stage_height * scale)
+    vf = ('tpad=stop_mode=clone:stop_duration=%.3f,' % duration if task['motion'] != 'off' else '') + 'scale=%s:flags=lanczos,format=yuv420p' % size
+    try:
+        _run([ffmpeg, '-y', '-loglevel', 'error', *video_input, *audio_input, '-t', '%.3f' % duration,
+              '-vf', vf, '-c:v', 'libx264', *([] if task['motion'] != 'off' else ['-tune', 'stillimage']),
+              '-crf', '18', '-r', str(fps), '-af', 'apad,aresample=44100,aformat=channel_layouts=stereo',
+              '-c:a', 'aac', '-b:a', '192k', str(temp_clip)])
+        os.replace(temp_clip, clip)
+    finally:
+        if temp_clip.exists():
+            temp_clip.unlink()
+
+
+def _encode_clip_workers(ffmpeg, tasks, fps, stage_width, stage_height, scale, jobs, manifest, log):
+    errors = []
+    if tasks:
+        def encode_one(task):
+            _encode_clip(ffmpeg, task, fps, task['duration'], stage_width, stage_height, scale)
+            manifest.update(task['name'], clip_hash=task['clip_hash'])
+            log('[%d/%d] %s  %.1fs' % (task['number'], task['total'], task['name'], task['duration']))
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = {pool.submit(encode_one, task): task for task in tasks}
+            for future in as_completed(futures):
+                try:
+                    future.result()
+                except Exception as e:
+                    errors.append((futures[future]['name'], e))
+    if errors:
+        name, error = errors[0]
+        raise RuntimeError('Clip encoding failed for %s: %s' % (name, error)) from error
+
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
-        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9'):
+        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9', jobs=3):
     tts_provider = validate_tts_provider(tts_provider)
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or not 1 <= jobs <= 32:
+        raise RuntimeError('jobs must be a whole number from 1 to 32')
     # Fail on deck errors before locating tools, starting Chromium or synthesizing audio.
-    B.load_deck(json_path)
+    deck = B.load_deck(json_path)
     ffmpeg, ffprobe = _tool('ffmpeg'), _tool('ffprobe')
     try: from playwright.sync_api import sync_playwright
     except ImportError: raise RuntimeError('Playwright missing. Run:  pip install playwright   then   playwright install chromium')
-    deck = B.load_deck(json_path); S = deck.get('settings', {}); nar = S.get('narration', {}); vid = S.get('video', {})
+    settings = deck.get('settings', {})
+    narration_settings = settings.get('narration', {})
+    video_settings = settings.get('video', {})
     selected_format = B.normalize_format(format, deck)
     stage_width, stage_height = B.FORMATS[selected_format]
     if tts_provider == 'elevenlabs':
-        voice = voice or nar.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
-        model = model or nar.get('model_id') or DEFAULT_MODEL
+        voice = voice or narration_settings.get('voice_id') or os.environ.get('ELEVENLABS_VOICE_ID') or DEFAULT_VOICE
+        model = model or narration_settings.get('model_id') or DEFAULT_MODEL
         key = api_key or os.environ.get('ELEVENLABS_API_KEY')
         if not key and not dry_run:
             if sys.stdin and sys.stdin.isatty(): key = getpass.getpass('ElevenLabs API key (kept in memory only): ')
             if not key: raise RuntimeError('No ElevenLabs API key. Paste it in the UI, set ELEVENLABS_API_KEY, or use --dry-run.')
     elif tts_provider == 'gemini':
-        voice = voice or nar.get('gemini_voice') or GEMINI_DEFAULT_VOICE
-        model = model or nar.get('gemini_model') or GEMINI_DEFAULT_MODEL
-        gemini_style = gemini_style or nar.get('gemini_style') or 'natural'
+        voice = voice or narration_settings.get('gemini_voice') or GEMINI_DEFAULT_VOICE
+        model = model or narration_settings.get('gemini_model') or GEMINI_DEFAULT_MODEL
+        gemini_style = gemini_style or narration_settings.get('gemini_style') or 'natural'
         key = api_key or gemini_api_key()
         if not key and not dry_run:
             if sys.stdin and sys.stdin.isatty(): key = getpass.getpass('Gemini API key (kept in memory only): ')
             if not key: raise RuntimeError('No Gemini API key. Paste it in the UI, set GEMINI_API_KEY, or add it to .env. Use --dry-run to skip TTS.')
     else:
-        voice = voice or nar.get('edge_voice_id') or os.environ.get('EDGE_TTS_VOICE') or EDGE_DEFAULT_VOICE
+        voice = voice or narration_settings.get('edge_voice_id') or os.environ.get('EDGE_TTS_VOICE') or EDGE_DEFAULT_VOICE
         model = model or ''
         key = api_key or None
     tts_engine = get_tts_provider(tts_provider)
-    fps, pad, hold = int(vid.get('fps', 30)), float(vid.get('pad', 0.5)), float(vid.get('hold', 1.5))
-    motion = motion or vid.get('motion', 'reveal')
+    fps, pad, hold = int(video_settings.get('fps', 30)), float(video_settings.get('pad', 0.5)), float(video_settings.get('hold', 1.5))
+    motion = motion or video_settings.get('motion', 'reveal')
     if motion not in ('reveal', 'full', 'off'): raise RuntimeError('motion must be reveal, full or off')
-    jp = pathlib.Path(json_path); out = pathlib.Path(out) if out else B.default_output_path(jp, '.mp4')
+    source_path = pathlib.Path(json_path)
+    out = pathlib.Path(out) if out else B.default_output_path(source_path, '.mp4')
     out.parent.mkdir(parents=True, exist_ok=True)
-    wd = B.OUTPUT_DIR / (jp.stem + '_build'); [(wd / d).mkdir(parents=True, exist_ok=True) for d in ('audio', 'frames', 'clips')]
-    log('Building deck HTML…'); html = B.build(jp, wd / 'deck.html', template, palette, colors, selected_format)
-    mf_path = wd / 'audio' / 'manifest.json'; mf = json.loads(mf_path.read_text()) if mf_path.is_file() else {}
+    work_dir = B.OUTPUT_DIR / (source_path.stem + '_build')
+    for folder in ('audio', 'frames', 'clips'):
+        (work_dir / folder).mkdir(parents=True, exist_ok=True)
+    log('Building deck HTML?')
+    html = B.build(source_path, work_dir / 'deck.html', template, palette, colors, selected_format)
+    audio_manifest_path = work_dir / 'audio' / 'manifest.json'
+    audio_manifest = _read_manifest(audio_manifest_path)
+    render_manifest = RenderManifest(work_dir / 'render-manifest.json')
+    environment_hash = _render_environment_hash(template, deck, palette, colors, selected_format)
+    audio_jobs = {}
+    audio_steps = {}
+    subtitles = []
+
     with sync_playwright() as pw:
-        try: br = pw.chromium.launch()
-        except Exception as e: raise RuntimeError('Could not start Chromium (%s). Run:  playwright install chromium' % str(e).splitlines()[0])
-        page = br.new_page(viewport={'width': stage_width, 'height': stage_height}, device_scale_factor=scale)
-        page.goto(html.resolve().as_uri()); page.wait_for_function('window.deck'); page.evaluate('deck.setInstant(%s)' % ('true' if motion == 'off' else 'false'))
-        plan = page.evaluate('deck.plan()')
-        for w in page.evaluate('deck.warnings'): log('⚠ ' + w)
-        voiced = sum(1 for p in plan if p['voice'].strip())
-        log('Plan: %d states, %d with narration%s' % (len(plan), voiced, ' (dry run: silent placeholder audio)' if dry_run else ''))
-        if not voiced: log('⚠ No "voice" text found: add a "timeline" to the JSON for narration.')
-        audio_jobs = {}
-        if not dry_run:
-            for n, p in enumerate(plan, 1):
-                text = prepare_tts_text(p['voice'].strip())
-                if not text: continue
-                name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1)
-                audio = wd / 'audio' / (name + '.mp3')
-                h = tts_engine.cache_key(voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
-                if mf.get(name, {}).get('hash') != h or not audio.is_file():
-                    audio_jobs[name] = (n, text, audio)
-        pending_audio = {}
-        audio_job_iter = iter(audio_jobs.items())
-        clips = []; subtitles = []; gt = 0.0
-        with ThreadPoolExecutor(max_workers=MAX_PARALLEL_TTS) as audio_pool:
-            def fill_audio_queue():
-                while len(pending_audio) < MAX_PARALLEL_TTS:
-                    try: name, (n, text, audio) = next(audio_job_iter)
-                    except StopIteration: return
-                    log('[%d/%d] %s narrating…' % (n, len(plan), name))
-                    pending_audio[name] = audio_pool.submit(
-                        _synthesize_audio, tts_engine, text, key, voice, model, audio,
-                        nar.get('voice_settings'), nar.get('language_code'), log, gemini_style)
-            fill_audio_queue()
-            for n, p in enumerate(plan, 1):
-                name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1); narration = p['voice'].strip(); text = prepare_tts_text(narration); audio = None; dur = float(p['hold'] or hold)
-                if text:
-                    audio = wd / 'audio' / (name + '.mp3')
-                    h = tts_engine.cache_key(voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
-                    if mf.get(name, {}).get('hash') == h and audio.is_file(): log('[%d/%d] %s audio cached' % (n, len(plan), name))
-                    else:
-                        if dry_run:
-                            estimate = max(1.0, len(text.split()) / 2.5); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '%.2f' % estimate, '-c:a', 'libmp3lame', str(audio)])
-                        else:
-                            pending_audio.pop(name).result()
-                            fill_audio_queue()
-                    d = float(_run([ffprobe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(audio)]).strip())
-                    mf[name] = {'hash': h, 'duration': d}; mf_path.write_text(json.dumps(mf, indent=1))
-                    subtitles.append((narration, d))
-                    dur = max(d + pad, float(p['hold'] or 0))
-                page.evaluate('([i,j])=>deck.showStep(i,j)', [p['slideIndex'], p['step']]); page.evaluate('document.fonts.ready')
-                img = wd / 'frames' / (name + '.png'); seq = None
-                size = '%d:%d' % (stage_width * scale, stage_height * scale)
-                if motion == 'off': page.wait_for_timeout(60); page.screenshot(path=str(img))
-                else:   # step the page's own CSS animations frame by frame (deterministic, no screen recording)
-                    T = page.evaluate('deck.motion.begin()'); seek = 'a=>deck.motion.seek(a[0],a[1])'
-                    nf = int((min(T, dur * 1000) if motion == 'reveal' else dur * 1000) / 1000 * fps + 0.999) + (1 if motion == 'reveal' else 0)
-                    seq = wd / 'frames' / name; seq.mkdir(exist_ok=True)
-                    for k in range(max(nf, 1)):
-                        tt = k * 1000.0 / fps; page.evaluate(seek, [min(tt, T), gt + tt]); page.screenshot(path=str(seq / ('%04d.jpg' % (k + 1))), type='jpeg', quality=92)
-                    gt += (max(nf, 1) - 1) * 1000.0 / fps if motion == 'reveal' else dur * 1000
-                    page.evaluate(seek, [T, gt]); page.screenshot(path=str(img))   # final state of the step as PNG
-                clip = wd / 'clips' / (name + '.mp4'); a = ['-i', str(audio)] if audio else ['-f', 'lavfi', '-t', '%.3f' % dur, '-i', 'anullsrc=r=44100:cl=stereo']
-                vin = ['-framerate', str(fps), '-i', str(seq / '%04d.jpg')] if seq else ['-loop', '1', '-framerate', str(fps), '-i', str(img)]
-                vf = ('tpad=stop_mode=clone:stop_duration=%.3f,' % dur if seq else '') + 'scale=%s:flags=lanczos,format=yuv420p' % size
-                _run([ffmpeg, '-y', '-loglevel', 'error', *vin, *a, '-t', '%.3f' % dur, '-vf', vf, '-c:v', 'libx264', *([] if seq else ['-tune', 'stillimage']), '-crf', '18', '-r', str(fps),
-                      '-af', 'apad,aresample=44100,aformat=channel_layouts=stereo', '-c:a', 'aac', '-b:a', '192k', str(clip)])
-                if seq: shutil.rmtree(seq, ignore_errors=True)
-                clips.append(clip); log('[%d/%d] %s  %.1fs' % (n, len(plan), name, dur))
-        br.close()
-    (wd / 'plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False))
-    lst = wd / 'clips.txt'; lst.write_text(''.join("file 'clips/%s'\n" % c.name for c in clips))
-    log('Assembling MP4…'); _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', str(out)])
+        try:
+            browser = pw.chromium.launch()
+        except Exception as e:
+            raise RuntimeError('Could not start Chromium (%s). Run:  playwright install chromium' % str(e).splitlines()[0])
+        try:
+            page = browser.new_page(viewport={'width': stage_width, 'height': stage_height}, device_scale_factor=scale)
+            page.goto(html.resolve().as_uri())
+            page.wait_for_function('window.deck')
+            page.evaluate('deck.setInstant(%s)' % ('true' if motion == 'off' else 'false'))
+            plan = page.evaluate('deck.plan()')
+            for warning in page.evaluate('deck.warnings'):
+                log('? ' + warning)
+            voiced = sum(1 for item in plan if item['voice'].strip())
+            log('Plan: %d states, %d with narration%s' % (
+                len(plan), voiced, ' (dry run: silent placeholder audio)' if dry_run else ''))
+            if not voiced:
+                log('? No "voice" text found: add a "timeline" to the JSON for narration.')
+
+            for number, step in enumerate(plan, 1):
+                name = _step_name(step)
+                narration = step['voice'].strip()
+                text = prepare_tts_text(narration)
+                if not text:
+                    audio_steps[name] = {'audio': None, 'hash': None, 'duration': None, 'narration': narration}
+                    continue
+                audio = work_dir / 'audio' / (name + '.mp3')
+                language = narration_settings.get('language_code')
+                audio_hash = tts_engine.cache_key(
+                    voice, model, text, narration_settings.get('voice_settings'), dry_run, gemini_style, language)
+                cached = audio_manifest.get(name, {}).get('hash') == audio_hash and audio.is_file()
+                if cached:
+                    try:
+                        duration = _audio_duration(ffprobe, audio)
+                    except (RuntimeError, ValueError):
+                        cached = False
+                if cached:
+                    audio_steps[name] = {'audio': audio, 'hash': audio_hash, 'duration': duration, 'narration': narration}
+                    log('[%d/%d] %s audio cached' % (number, len(plan), name))
+                else:
+                    job = {'number': number, 'text': text, 'audio': audio, 'hash': audio_hash, 'narration': narration}
+                    if dry_run:
+                        job['silent_seconds'] = max(1.0, len(text.split()) / 2.5)
+                    audio_jobs[name] = job
+
+            def synthesize_audio_job(job):
+                if dry_run:
+                    _create_silent_audio(ffmpeg, job['audio'], job['silent_seconds'])
+                else:
+                    _synthesize_audio(tts_engine, job['text'], key, voice, model, job['audio'],
+                                      narration_settings.get('voice_settings'), narration_settings.get('language_code'),
+                                      log, gemini_style)
+
+            audio_errors = []
+            if audio_jobs:
+                with ThreadPoolExecutor(max_workers=jobs) as pool:
+                    futures = {}
+                    for name, job in audio_jobs.items():
+                        log('[%d/%d] %s narrating?' % (job['number'], len(plan), name))
+                        futures[pool.submit(synthesize_audio_job, job)] = (name, job)
+                    for future in as_completed(futures):
+                        name, job = futures[future]
+                        try:
+                            future.result()
+                            duration = _audio_duration(ffprobe, job['audio'])
+                            audio_manifest[name] = {'hash': job['hash'], 'duration': duration}
+                            _atomic_json(audio_manifest_path, audio_manifest)
+                            audio_steps[name] = {'audio': job['audio'], 'hash': job['hash'], 'duration': duration,
+                                                 'narration': job['narration']}
+                        except Exception as e:
+                            audio_errors.append((name, e))
+                if audio_errors:
+                    name, error = audio_errors[0]
+                    raise RuntimeError('Audio generation failed for %s: %s' % (name, error)) from error
+
+            steps = []
+            for step in plan:
+                name = _step_name(step)
+                info = audio_steps[name]
+                duration = float(step['hold'] or hold)
+                if info['audio']:
+                    duration = max(info['duration'] + pad, float(step['hold'] or 0))
+                    subtitles.append((info['narration'], info['duration']))
+                steps.append({'name': name, 'step': step, 'audio': info['audio'], 'audio_hash': info['hash'],
+                              'duration': duration, 'narration': info['narration']})
+
+            # Measure animation offsets in plan order, matching the original renderer.
+            frame_tasks = []
+            global_time = 0.0
+            show_by_slide = {}
+            for number, item in enumerate(steps, 1):
+                step = item['step']
+                duration = item['duration']
+                name = item['name']
+                page.evaluate('([i,j])=>deck.showStep(i,j)', [step['slideIndex'], step['step']])
+                page.evaluate('document.fonts.ready')
+                animation_ms = 0.0
+                if motion == 'off':
+                    frame_count = 0
+                    global_start = global_end = global_time
+                else:
+                    animation_ms = float(page.evaluate('deck.motion.begin()'))
+                    frame_count = int((min(animation_ms, duration * 1000) if motion == 'reveal' else duration * 1000)
+                                      / 1000 * fps + 0.999) + (1 if motion == 'reveal' else 0)
+                    frame_count = max(frame_count, 1)
+                    global_start = global_time
+                    global_end = global_time + ((frame_count - 1) * 1000.0 / fps if motion == 'reveal' else duration * 1000)
+                    page.evaluate('a=>deck.motion.seek(a[0],a[1])', [animation_ms, global_end])
+                    global_time = global_end
+                image = work_dir / 'frames' / (name + '.png')
+                sequence = work_dir / 'frames' / name
+                visible_steps = show_by_slide.setdefault(step['slideIndex'], [])
+                visible_steps.append(step.get('show', []))
+                frame_hash = frame_cache_hash(
+                    environment_hash, deck['slides'][step['slideIndex']], step, visible_steps,
+                    duration, motion, fps, scale, [stage_width, stage_height],
+                    animation_ms, frame_count, global_start, global_end)
+                clip_hash = clip_cache_hash(
+                    frame_hash, item['audio_hash'], duration, fps, [stage_width * scale, stage_height * scale])
+                clip = work_dir / 'clips' / (name + '.mp4')
+                task = {
+                    'number': number, 'total': len(steps), 'name': name, 'step': step,
+                    'image': str(image), 'sequence': str(sequence), 'clip': str(clip),
+                    'audio': str(item['audio']) if item['audio'] else None,
+                    'duration': duration, 'frame_count': frame_count, 'frame_hash': frame_hash,
+                    'clip_hash': clip_hash, 'motion': motion,
+                    'global_start': global_start, 'global_end': global_end,
+                }
+                steps[number - 1]['task'] = task
+                frame_tasks.append(task)
+        finally:
+            browser.close()
+
+    capture_tasks, encode_tasks, clips = [], [], []
+    for item in steps:
+        task = item['task']
+        entry = render_manifest.get(task['name'])
+        clip = pathlib.Path(task['clip'])
+        if entry.get('clip_hash') == task['clip_hash'] and clip.is_file():
+            log('[%d/%d] %s clip cached' % (task['number'], task['total'], task['name']))
+        else:
+            if not _frame_outputs_valid(work_dir, task['name'], motion, task['frame_count'], entry, task['frame_hash']):
+                capture_tasks.append(task)
+            else:
+                log('[%d/%d] %s frames cached' % (task['number'], task['total'], task['name']))
+            encode_tasks.append(task)
+        clips.append(clip)
+
+    _capture_frame_workers(capture_tasks, html, stage_width, stage_height, scale, fps, motion, jobs, render_manifest, log)
+
+    _encode_clip_workers(ffmpeg, encode_tasks, fps, stage_width, stage_height, scale, jobs, render_manifest, log)
+
+    (work_dir / 'plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding='utf-8')
+    clip_list = work_dir / 'clips.txt'
+    clip_list.write_text(''.join("file 'clips/%s'\n" % clip.name for clip in clips), encoding='utf-8')
+    temp_out = out.with_name(out.stem + '.tmp' + out.suffix)
+    log('Assembling MP4?')
+    try:
+        _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(clip_list),
+              '-c', 'copy', '-movflags', '+faststart', str(temp_out)])
+        os.replace(temp_out, out)
+    finally:
+        if temp_out.exists():
+            temp_out.unlink()
     out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
-    log('Done: %s' % out); return out
+    log('Done: %s' % out)
+    return out
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('json'); a.add_argument('-o'); a.add_argument('-t', default='default'); a.add_argument('-p')
@@ -414,6 +753,7 @@ if __name__ == '__main__':
     a.add_argument('--gemini-style', choices=[style_id for _, style_id, _ in B.gemini_styles()], default='natural', help='Gemini speaking style')
     a.add_argument('--scale', type=int, default=1, choices=[1, 2]); a.add_argument('--motion', choices=['reveal', 'full', 'off'], help='reveal=animate each reveal (default), full=animate the whole step, off=stills')
     a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9', help='slide aspect ratio (default: 16:9)')
+    a.add_argument('--jobs', type=int, default=3, help='parallel TTS, frame-render and FFmpeg jobs (1-32, default: 3)')
     a.add_argument('--dry-run', action='store_true', help='silent placeholder audio, no ElevenLabs credits used'); x = a.parse_args(); B.check_install()
-    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format)
+    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format, jobs=x.jobs)
     except (RuntimeError, ValueError) as e: a.error(str(e))

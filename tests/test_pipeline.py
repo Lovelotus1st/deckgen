@@ -3,6 +3,8 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -36,6 +38,14 @@ from pipeline import (
     GeminiTTSProvider,
     MockTTSProvider,
     get_tts_provider,
+    RenderManifest,
+    _frame_outputs_valid,
+    _encode_clip,
+    _encode_clip_workers,
+    frame_cache_hash,
+    clip_cache_hash,
+    _render_environment_hash,
+    run as run_pipeline,
 )
 
 
@@ -267,6 +277,99 @@ class TtsProviderTests(unittest.TestCase):
         first = tts_cache_hash('edge', 'en-US-AndrewNeural', '', 'Hello.', None, False)
         second = tts_cache_hash('edge', 'en-US-AndrewNeural', '', 'Hello.', None, False)
         self.assertEqual(first, second)
+
+    def test_language_only_changes_elevenlabs_cache_key_when_supplied(self):
+        base = tts_cache_hash('elevenlabs', 'voice-1', 'model-1', 'Hello.', None, False)
+        same = tts_cache_hash('elevenlabs', 'voice-1', 'model-1', 'Hello.', None, False, language=None)
+        french = tts_cache_hash('elevenlabs', 'voice-1', 'model-1', 'Hello.', None, False, language='fr')
+        edge = tts_cache_hash('edge', 'voice-1', '', 'Hello.', None, False, language='fr')
+        edge_without_language = tts_cache_hash('edge', 'voice-1', '', 'Hello.', None, False)
+        self.assertEqual(base, same)
+        self.assertNotEqual(base, french)
+        self.assertEqual(edge, edge_without_language)
+
+
+class RenderResumeTests(unittest.TestCase):
+    def test_frame_hash_changes_for_step_inputs_but_not_other_slide_edits(self):
+        original = frame_cache_hash('assets', {'id': 'a', 'title': 'A'}, {'show': ['b0'], 'hold': 2},
+                                    [['title'], ['b0']], 2, 'off', 30, 1, [1920, 1080], 0, 0, 0, 0)
+        changed_show = frame_cache_hash('assets', {'id': 'a', 'title': 'A'}, {'show': ['b1'], 'hold': 2},
+                                        [['title'], ['b1']], 2, 'off', 30, 1, [1920, 1080], 0, 0, 0, 0)
+        other_slide_changed = frame_cache_hash('assets', {'id': 'a', 'title': 'A'}, {'show': ['b0'], 'hold': 2},
+                                               [['title'], ['b0']], 2, 'off', 30, 1, [1920, 1080], 0, 0, 0, 0)
+        self.assertNotEqual(original, changed_show)
+        self.assertEqual(original, other_slide_changed)
+        changed_hold = frame_cache_hash('assets', {'id': 'a', 'title': 'A'}, {'show': ['b0'], 'hold': 3},
+                                        [['title'], ['b0']], 3, 'off', 30, 1, [1920, 1080], 0, 0, 0, 0)
+        self.assertNotEqual(original, changed_hold)
+        self.assertNotEqual(clip_cache_hash(original, 'audio-a', 2, 30, [1920, 1080]),
+                            clip_cache_hash(original, 'audio-b', 2, 30, [1920, 1080]))
+        first_deck = {'settings': {}, 'slides': [{'id': 'a', 'title': 'A'}, {'id': 'b', 'title': 'B'}]}
+        changed_other_slide = {'settings': {}, 'slides': [{'id': 'a', 'title': 'A'}, {'id': 'b', 'title': 'Changed'}]}
+        self.assertEqual(_render_environment_hash('default', first_deck, None, None, '16:9'),
+                         _render_environment_hash('default', changed_other_slide, None, None, '16:9'))
+
+    def test_render_manifest_writes_atomic_checkpoint_and_reloads(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / 'render-manifest.json'
+            manifest = RenderManifest(path)
+            manifest.update('01_01', frame_hash='frame-a', frame_count=3)
+            manifest.update('01_01', clip_hash='clip-a')
+            restored = RenderManifest(path)
+            self.assertEqual(restored.get('01_01'), {'frame_hash': 'frame-a', 'frame_count': 3, 'clip_hash': 'clip-a'})
+            self.assertEqual(list(Path(temp_dir).glob('*.tmp')), [])
+
+    def test_frame_resume_requires_manifest_match_and_all_motion_frames(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / 'frames' / '01_01').mkdir(parents=True)
+            (root / 'frames' / '01_01.png').write_bytes(b'png')
+            (root / 'frames' / '01_01' / '0001.jpg').write_bytes(b'jpg')
+            good = {'frame_hash': 'current'}
+            self.assertTrue(_frame_outputs_valid(root, '01_01', 'reveal', 1, good, 'current'))
+            self.assertFalse(_frame_outputs_valid(root, '01_01', 'reveal', 2, good, 'current'))
+            self.assertFalse(_frame_outputs_valid(root, '01_01', 'reveal', 1, good, 'changed'))
+
+    def test_clip_encoding_promotes_temp_file_after_success(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / 'clips').mkdir()
+            task = {'clip': str(root / 'clips' / '01_01.mp4'), 'image': str(root / 'frame.png'),
+                    'sequence': str(root / 'sequence'), 'audio': None, 'motion': 'off'}
+            def fake_run(command):
+                Path(command[-1]).write_bytes(b'complete clip')
+            with patch('pipeline._run', side_effect=fake_run):
+                _encode_clip('ffmpeg', task, 30, 2.0, 1920, 1080, 1)
+            self.assertEqual(Path(task['clip']).read_bytes(), b'complete clip')
+            self.assertFalse((root / 'clips' / '01_01.tmp.mp4').exists())
+
+    def test_clip_workers_run_concurrently_and_checkpoint_successes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manifest = RenderManifest(Path(temp_dir) / 'render-manifest.json')
+            state_lock = threading.Lock()
+            active, peak = 0, 0
+            def fake_encode(*args):
+                nonlocal active, peak
+                with state_lock:
+                    active += 1
+                    peak = max(peak, active)
+                time.sleep(0.03)
+                with state_lock:
+                    active -= 1
+            tasks = [{'name': 'step-%d' % i, 'clip_hash': 'clip-%d' % i, 'duration': 1,
+                      'number': i, 'total': 3} for i in range(1, 4)]
+            with patch('pipeline._encode_clip', side_effect=fake_encode):
+                _encode_clip_workers('ffmpeg', tasks, 30, 1920, 1080, 1, 3, manifest, lambda _: None)
+            self.assertGreater(peak, 1)
+            self.assertEqual(manifest.get('step-2')['clip_hash'], 'clip-2')
+
+    def test_jobs_range_is_checked_and_cli_documents_option(self):
+        with self.assertRaisesRegex(RuntimeError, 'jobs must be a whole number'):
+            run_pipeline('does-not-need-to-exist.json', jobs=0)
+        script = Path(__file__).resolve().parents[1] / 'pipeline.py'
+        result = subprocess.run([sys.executable, str(script), '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('--jobs', result.stdout)
 
     def test_gemini_cache_hash_changes_for_model(self):
         first = tts_cache_hash('gemini', GEMINI_DEFAULT_VOICE, GEMINI_DEFAULT_MODEL, 'Hello.', None, False)
