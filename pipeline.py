@@ -323,6 +323,15 @@ def _read_manifest(path):
         return {}
 
 
+def cached_audio_for_step(work_dir, name, expected_hash):
+    audio_dir = pathlib.Path(work_dir) / 'audio'
+    entry = _read_manifest(audio_dir / 'manifest.json').get(name, {})
+    audio = audio_dir / (name + '.mp3')
+    if isinstance(entry, dict) and entry.get('hash') == expected_hash and audio.is_file():
+        return audio
+    return None
+
+
 def _signature_hash(value):
     data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), default=str)
     return hashlib.sha256(data.encode('utf-8')).hexdigest()

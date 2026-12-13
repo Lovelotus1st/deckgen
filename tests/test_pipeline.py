@@ -46,6 +46,7 @@ from pipeline import (
     clip_cache_hash,
     _render_environment_hash,
     run as run_pipeline,
+    cached_audio_for_step,
 )
 
 
@@ -342,6 +343,17 @@ class RenderResumeTests(unittest.TestCase):
                 _encode_clip('ffmpeg', task, 30, 2.0, 1920, 1080, 1)
             self.assertEqual(Path(task['clip']).read_bytes(), b'complete clip')
             self.assertFalse((root / 'clips' / '01_01.tmp.mp4').exists())
+
+    def test_preview_finds_only_matching_cached_audio(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            work = Path(temp_dir) / 'deck_build'
+            (work / 'audio').mkdir(parents=True)
+            audio = work / 'audio' / '01_02.mp3'
+            audio.write_bytes(b'cached audio')
+            (work / 'audio' / 'manifest.json').write_text(
+                json.dumps({'01_02': {'hash': 'expected'}}), encoding='utf-8')
+            self.assertEqual(cached_audio_for_step(work, '01_02', 'expected'), audio)
+            self.assertIsNone(cached_audio_for_step(work, '01_02', 'stale'))
 
     def test_clip_workers_run_concurrently_and_checkpoint_successes(self):
         with tempfile.TemporaryDirectory() as temp_dir:

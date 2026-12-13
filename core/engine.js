@@ -63,6 +63,7 @@ function start(d){const cfg=d.settings||{},th={...(PRESETS[cfg.palette||cfg.them
  addEventListener('resize',fit);fit();
  addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown',' ','Enter','PageDown'].includes(e.key)){e.preventDefault();next()}else if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();prev()}else if(e.key=='p')timer?stop():play();else if(e.key=='f')document.documentElement.requestFullscreen?.()});
  addEventListener('click',e=>e.clientX<innerWidth*.12?prev():next());
- warn.forEach(w=>console.warn('[deck] '+w));apply((parseInt(location.hash.slice(1))||1)-1,0);if(cfg.autoplay)play()}
+ const previewValue=new URLSearchParams(location.search).get('preview'),previewParts=previewValue&&previewValue.split(',').map(Number),preview=previewParts&&previewParts.length===2&&previewParts.every(Number.isInteger)&&previewParts[0]>=0&&previewParts[0]<S.length&&previewParts[1]>=0&&previewParts[1]<STEPS[previewParts[0]].length?previewParts:null;
+ const start=preview||[(parseInt(location.hash.slice(1))||1)-1,0];if(preview)document.body.classList.add('noanim');warn.forEach(w=>console.warn('[deck] '+w));apply(start[0],start[1]);if(cfg.autoplay&&!preview)play()}
 if(DECK)start(DECK);else{document.body.insertAdjacentHTML('beforeend','<label id="pick">Drop or choose a deck.json <input type="file" accept=".json"></label>');
  document.querySelector('#pick input').onchange=async e=>{const t=await e.target.files[0].text();document.getElementById('pick').remove();start(JSON.parse(t))}}

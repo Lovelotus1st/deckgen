@@ -34,6 +34,7 @@ class App(tk.Tk):
         row(6, 'Output HTML', ttk.Entry(f, textvariable=s.out), 'Save as…', lambda: s.save(s.out, '.html', 'HTML'))
         ttk.Checkbutton(f, text='Open in browser when done', variable=s.open).grid(row=7, column=1, sticky='w', padx=8)
         s.go = ttk.Button(f, text='Generate HTML deck', command=s.generate, state='disabled'); s.go.grid(row=8, column=1, pady=8, sticky='ew', padx=8)
+        s.preview = ttk.Button(f, text='Preview timeline step…', command=s.preview_steps, state='disabled'); s.preview.grid(row=8, column=2, padx=8)
         ttk.Separator(f).grid(row=9, column=0, columnspan=3, sticky='ew', pady=8)
         ttk.Label(f, text='Narrated MP4', font=('Segoe UI', 11, 'bold')).grid(row=10, column=0, sticky='w')
         s.ttsbox = ttk.Combobox(f, textvariable=s.tts_provider, values=['Edge TTS', 'ElevenLabs', 'Gemini'], state='readonly')
@@ -137,6 +138,7 @@ class App(tk.Tk):
         except ValueError as e: deck = None; validation_error = str(e)
         ok = deck is not None
         s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
+        s.preview.config(state='normal' if ok else 'disabled')
         if validation_error: s.msg.config(text=validation_error)
         elif not ok: s.msg.config(text='Choose a JSON file to begin.')
         elif s.msg.cget('text').startswith('Deck validation failed:'): s.msg.config(text='Deck is valid.')
@@ -165,6 +167,82 @@ class App(tk.Tk):
         except Exception as e: messagebox.showerror('Could not generate', str(e)); return
         s.msg.config(text='Created ' + str(o))
         if s.open.get(): webbrowser.open(Path(o).resolve().as_uri())
+
+    def preview_steps(s):
+        try: deck = B.load_deck(s.json.get().strip())
+        except ValueError as e: messagebox.showerror('Deck validation failed', str(e)); return
+        timeline = deck.get('timeline', [])
+        if not timeline:
+            messagebox.showinfo('No timeline', 'This deck has no timeline steps to preview.')
+            return
+        dlg = tk.Toplevel(s); dlg.title('Preview timeline step'); dlg.transient(s); dlg.geometry('700x360')
+        dlg.columnconfigure(0, weight=1); dlg.rowconfigure(1, weight=1)
+        ttk.Label(dlg, text='Choose a step to open its reveal state. Matching cached narration will play.').grid(row=0, column=0, sticky='w', padx=12, pady=8)
+        listing = ttk.Frame(dlg); listing.grid(row=1, column=0, sticky='nsew', padx=12); listing.columnconfigure(0, weight=1); listing.rowconfigure(0, weight=1)
+        items = tk.Listbox(listing, width=80, height=12, exportselection=False)
+        scroll = ttk.Scrollbar(listing, orient='vertical', command=items.yview); items.configure(yscrollcommand=scroll.set)
+        items.grid(row=0, column=0, sticky='nsew'); scroll.grid(row=0, column=1, sticky='ns')
+        choices = []
+        for entry in timeline:
+            sid = entry['slide']; slide_index = sid if isinstance(sid, int) else next(i for i, slide in enumerate(deck['slides']) if slide['id'] == sid)
+            slide_id = deck['slides'][slide_index]['id']
+            for step_index, step in enumerate(entry['steps']):
+                narration = ' '.join(step.get('voice', '').split())
+                label = '%s  ·  step %d%s' % (slide_id, step_index + 1, ': ' + narration if narration else ' (silent)')
+                items.insert('end', label[:180]); choices.append((slide_index, step_index, step))
+        items.selection_set(0); items.activate(0)
+
+        def open_preview(_event=None):
+            selected = items.curselection()
+            if not selected: return
+            slide_index, step_index, step = choices[selected[0]]
+            source = Path(s.json.get().strip())
+            preview_html = B.OUTPUT_DIR / (source.stem + '_preview.html')
+            try:
+                built = B.build(source, preview_html, s.tpl.get(), s.pname(), dict(s.over), s.format.get())
+            except Exception as e:
+                messagebox.showerror('Could not preview', str(e), parent=dlg); return
+            webbrowser.open(Path(built).resolve().as_uri() + '?preview=%d,%d' % (slide_index, step_index))
+            narration = P.prepare_tts_text(step.get('voice', '').strip())
+            if not narration:
+                s.msg.config(text='Step preview opened (no narration on this step).'); return
+            settings = deck.get('settings', {}); nar = settings.get('narration', {})
+            provider = {'ElevenLabs': 'elevenlabs', 'Gemini': 'gemini', 'Edge TTS': 'edge'}[s.tts_provider.get()]
+            style = None
+            if provider == 'elevenlabs':
+                voice = s.voice.get().strip() or nar.get('voice_id') or P.os.environ.get('ELEVENLABS_VOICE_ID') or P.DEFAULT_VOICE
+                model = s.model.get().strip() or nar.get('model_id') or P.DEFAULT_MODEL
+            elif provider == 'gemini':
+                voice = s.gemini_voice_labels.get(s.gemini_voice.get().strip(), s.gemini_voice.get().strip()) or nar.get('gemini_voice') or P.GEMINI_DEFAULT_VOICE
+                model = s.gemini_model.get().strip() or nar.get('gemini_model') or P.GEMINI_DEFAULT_MODEL
+                style = s.gemini_style_labels.get(s.gemini_style.get().strip(), s.gemini_style.get().strip()) or nar.get('gemini_style') or 'natural'
+            else:
+                voice = s.edge_voice_labels.get(s.edge_voice.get().strip(), s.edge_voice.get().strip()) or nar.get('edge_voice_id') or P.os.environ.get('EDGE_TTS_VOICE') or P.EDGE_DEFAULT_VOICE
+                model = ''
+            expected = P.tts_cache_hash(provider, voice, model, narration, nar.get('voice_settings'), s.dry.get(), style, nar.get('language_code'))
+            work = B.OUTPUT_DIR / (source.stem + '_build')
+            audio = P.cached_audio_for_step(work, '%02d_%02d' % (slide_index + 1, step_index + 1), expected)
+            if audio:
+                previous = getattr(s, 'preview_audio', None)
+                if previous and previous.poll() is None: previous.terminate()
+                player = P.shutil.which('ffplay')
+                if player:
+                    flags = P.subprocess.CREATE_NO_WINDOW if P.os.name == 'nt' else 0
+                    try:
+                        s.preview_audio = P.subprocess.Popen([player, '-nodisp', '-autoexit', '-loglevel', 'error', str(audio)],
+                                                             creationflags=flags, stdout=P.subprocess.DEVNULL, stderr=P.subprocess.DEVNULL)
+                    except OSError:
+                        webbrowser.open(audio.resolve().as_uri())
+                else:
+                    webbrowser.open(audio.resolve().as_uri())
+                s.msg.config(text='Step preview opened; playing matching cached narration.')
+            else:
+                s.msg.config(text='Step preview opened; no matching cached narration is available.')
+
+        items.bind('<Double-Button-1>', open_preview)
+        buttons = ttk.Frame(dlg); buttons.grid(row=2, column=0, sticky='e', padx=12, pady=8)
+        ttk.Button(buttons, text='Preview selected step', command=open_preview).pack(side='left', padx=(0, 8))
+        ttk.Button(buttons, text='Close', command=dlg.destroy).pack(side='left')
 
     # ---- narrated MP4 (runs in a worker thread; the key only lives in this process) ----
     def make_video(s):
