@@ -37,6 +37,7 @@ The user gives a topic and optionally: Audience, Slides, Tone, Language, Must in
 4. JSON must be strictly valid: double quotes, no comments, no trailing commas, no line breaks inside strings (use `\n` for a line break). Prefer typographic quotes “ ” and ’ inside text so you never need to escape.
 5. Do NOT add `settings.palette` or `settings.colors` unless the user asks for specific colors. The user picks the template and palette in the app.
 6. If requested, `settings.video.transition` may be `"fade"` with an optional positive `transition_duration` in seconds. It fades to and from black at slide boundaries in the MP4.
+7. `settings.font_family` selects an installed browser font for slide text. Video output may set `burn_subtitles`, `music` (path relative to the deck JSON), `music_volume` (0 to 1), and `subtitle_font` (installed font family).
 
 ### Deck schema
 

@@ -133,6 +133,10 @@ def validate_deck(deck):
         return ['slides: must be a non-empty array']
     if 'title' in deck and not isinstance(deck['title'], str):
         error('title', 'must be a string')
+    if 'settings' in deck and isinstance(deck['settings'], dict) and 'font_family' in deck['settings']:
+        family = deck['settings']['font_family']
+        if not isinstance(family, str) or not family.strip() or not re.fullmatch(r'[A-Za-z0-9 _,-]+', family):
+            error('settings.font_family', 'must be a font family name or comma-separated list of names')
 
     ids = {}
     slide_refs = {}
@@ -264,6 +268,15 @@ def validate_deck(deck):
                 error('settings.video.motion', 'must be reveal, full, or off')
             if 'transition' in video and video['transition'] not in ('none', 'fade'):
                 error('settings.video.transition', 'must be none or fade')
+            if 'burn_subtitles' in video and not isinstance(video['burn_subtitles'], bool):
+                error('settings.video.burn_subtitles', 'must be a boolean')
+            for field in ('music', 'subtitle_font'):
+                if field in video and (not isinstance(video[field], str) or not video[field].strip()):
+                    error('settings.video.' + field, 'must be a non-empty string')
+            if 'music_volume' in video and (isinstance(video['music_volume'], bool) or
+                    not isinstance(video['music_volume'], (int, float)) or not math.isfinite(video['music_volume']) or
+                    not 0 < video['music_volume'] <= 1):
+                error('settings.video.music_volume', 'must be a number greater than 0 and at most 1')
 
     timeline = deck.get('timeline', [])
     if not isinstance(timeline, list):
@@ -466,6 +479,10 @@ def build(json_path, out=None, template='default', palette=None, colors=None, fo
     deck.setdefault('settings', {}).update(palette=name, colors=cols, format=selected_format)
     css = (ROOT / 'templates/default.css').read_text(encoding='utf-8')   # base is always included
     if template != 'default': css += '\n' + (ROOT / ('templates/%s.css' % template)).read_text(encoding='utf-8')
+    font_family = deck.get('settings', {}).get('font_family')
+    if font_family:
+        css_names = ', '.join('"%s"' % family.strip() for family in font_family.split(','))
+        css += '\n:root{--deck-font:%s,sans-serif}' % css_names
     js = (ROOT / 'core/engine.js').read_text(encoding='utf-8').replace('/*DECK*/null', json.dumps(deck, ensure_ascii=False).replace('</', '<\\/'))
     out = pathlib.Path(out) if out else default_output_path(json_path, '.html')
     out.parent.mkdir(parents=True, exist_ok=True)

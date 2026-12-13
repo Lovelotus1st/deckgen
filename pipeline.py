@@ -134,6 +134,43 @@ def build_chapter_outputs(deck, steps):
                          'END=%d' % chapter['end'], 'title=%s' % safe_title])
     return '\n'.join(timestamps) + ('\n' if timestamps else ''), '\n'.join(metadata) + '\n'
 
+
+def ffmpeg_subtitle_filter(path, font=None):
+    value = str(pathlib.Path(path).resolve()).replace('\\', '/')
+    value = value.replace(':', r'\:').replace("'", r"\'").replace(',', r'\,')
+    result = "subtitles='%s'" % value
+    if font:
+        safe_font = re.sub(r'[^A-Za-z0-9 _-]', '', str(font))
+        result += ":force_style='FontName=%s'" % safe_font
+    return result
+
+
+def build_assembly_command(ffmpeg, clip_list, chapter_path, output_path, music=None,
+                           music_volume=0.25, subtitles=None, subtitle_font=None):
+    command = [ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(clip_list)]
+    if music:
+        command.extend(['-stream_loop', '-1', '-i', str(music)])
+    chapter_index = 1 + (1 if music else 0)
+    command.extend(['-i', str(chapter_path)])
+    if music:
+        graph = ('[1:a]volume=%.4f[bg];[bg][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=250[duck];'
+                 '[0:a][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]') % music_volume
+        command.extend(['-filter_complex', graph, '-map', '0:v:0', '-map', '[mix]'])
+    else:
+        command.extend(['-map', '0'])
+    if subtitles:
+        command.extend(['-vf', ffmpeg_subtitle_filter(subtitles, subtitle_font)])
+    command.extend(['-map_metadata', str(chapter_index), '-map_chapters', str(chapter_index)])
+    command.extend(['-c:v', 'libx264' if subtitles else 'copy'])
+    if subtitles:
+        command.extend(['-crf', '18', '-preset', 'medium'])
+    if music:
+        command.extend(['-c:a', 'aac', '-b:a', '192k'])
+    else:
+        command.extend(['-c:a', 'copy'])
+    command.extend(['-movflags', '+faststart', str(output_path)])
+    return command
+
 def _tool(name):
     p = shutil.which(name)
     if not p: raise RuntimeError('%s not found on PATH. Install FFmpeg (Windows: winget install Gyan.FFmpeg) and reopen the terminal.' % name)
@@ -422,7 +459,8 @@ def _render_environment_hash(template, deck, palette, colors, selected_format):
     assets = [(path.name, path.read_bytes().decode('utf-8')) for path in css_paths]
     assets.append(('engine.js', (B.ROOT / 'core' / 'engine.js').read_bytes().decode('utf-8')))
     autoplay = deck.get('settings', {}).get('autoplay')
-    return _signature_hash({'assets': assets, 'colors': resolved_colors, 'format': selected_format, 'autoplay': autoplay})
+    return _signature_hash({'assets': assets, 'colors': resolved_colors, 'format': selected_format,
+                            'autoplay': autoplay, 'font_family': deck.get('settings', {}).get('font_family')})
 
 
 class RenderManifest:
@@ -600,7 +638,8 @@ def _encode_clip_workers(ffmpeg, tasks, fps, stage_width, stage_height, scale, j
         raise RuntimeError('Clip encoding failed for %s: %s' % (name, error)) from error
 
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
-        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9', jobs=3):
+        dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9', jobs=3,
+        burn_subtitles=False, music=None, subtitle_font=None):
     tts_provider = validate_tts_provider(tts_provider)
     if isinstance(jobs, bool) or not isinstance(jobs, int) or not 1 <= jobs <= 32:
         raise RuntimeError('jobs must be a whole number from 1 to 32')
@@ -612,6 +651,10 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     settings = deck.get('settings', {})
     narration_settings = settings.get('narration', {})
     video_settings = settings.get('video', {})
+    burn_subtitles = bool(burn_subtitles or video_settings.get('burn_subtitles', False))
+    music = music or video_settings.get('music')
+    music_volume = float(video_settings.get('music_volume', 0.25))
+    subtitle_font = subtitle_font or video_settings.get('subtitle_font')
     selected_format = B.normalize_format(format, deck)
     stage_width, stage_height = B.FORMATS[selected_format]
     if tts_provider == 'elevenlabs':
@@ -638,6 +681,12 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     motion = motion or video_settings.get('motion', 'reveal')
     if motion not in ('reveal', 'full', 'off'): raise RuntimeError('motion must be reveal, full or off')
     source_path = pathlib.Path(json_path)
+    if music:
+        music = pathlib.Path(music)
+        if not music.is_absolute():
+            music = source_path.resolve().parent / music
+        if not music.is_file():
+            raise RuntimeError('Background music file not found: %s' % music)
     out = pathlib.Path(out) if out else B.default_output_path(source_path, '.mp4')
     out.parent.mkdir(parents=True, exist_ok=True)
     work_dir = B.OUTPUT_DIR / (source_path.stem + '_build')
@@ -824,6 +873,12 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     _encode_clip_workers(ffmpeg, encode_tasks, fps, stage_width, stage_height, scale, jobs, render_manifest, log)
 
     (work_dir / 'plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding='utf-8')
+    out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
+    secondary_path = out.with_name(out.stem + '.2.srt')
+    if any((text or '').strip() for text, _ in secondary_subtitles):
+        secondary_path.write_text(build_srt(secondary_subtitles), encoding='utf-8')
+    elif secondary_path.exists():
+        secondary_path.unlink()
     clip_list = work_dir / 'clips.txt'
     clip_list.write_text(''.join("file 'clips/%s'\n" % clip.name for clip in clips), encoding='utf-8')
     timestamps, chapter_metadata = build_chapter_outputs(deck, steps)
@@ -833,19 +888,14 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
     temp_out = out.with_name(out.stem + '.tmp' + out.suffix)
     log('Assembling MP4?')
     try:
-        _run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', str(clip_list),
-              '-i', str(chapter_path), '-map', '0', '-map_metadata', '1', '-map_chapters', '1',
-              '-c', 'copy', '-movflags', '+faststart', str(temp_out)])
+        subtitle_path = out.with_suffix('.srt') if burn_subtitles else None
+        command = build_assembly_command(ffmpeg, clip_list, chapter_path, temp_out, music, music_volume,
+                                         subtitle_path, subtitle_font)
+        _run(command)
         os.replace(temp_out, out)
     finally:
         if temp_out.exists():
             temp_out.unlink()
-    out.with_suffix('.srt').write_text(build_srt(subtitles), encoding='utf-8')
-    secondary_path = out.with_name(out.stem + '.2.srt')
-    if any((text or '').strip() for text, _ in secondary_subtitles):
-        secondary_path.write_text(build_srt(secondary_subtitles), encoding='utf-8')
-    elif secondary_path.exists():
-        secondary_path.unlink()
     log('Done: %s' % out)
     return out
 
@@ -856,6 +906,9 @@ if __name__ == '__main__':
     a.add_argument('--scale', type=int, default=1, choices=[1, 2]); a.add_argument('--motion', choices=['reveal', 'full', 'off'], help='reveal=animate each reveal (default), full=animate the whole step, off=stills')
     a.add_argument('--format', choices=['16:9', '9:16', '16x9', '9x16'], default='16:9', help='slide aspect ratio (default: 16:9)')
     a.add_argument('--jobs', type=int, default=3, help='parallel TTS, frame-render and FFmpeg jobs (1-32, default: 3)')
+    a.add_argument('--burn-subtitles', action='store_true', help='burn the primary SRT subtitles into the MP4')
+    a.add_argument('--music', help='background music file; ducked under narration')
+    a.add_argument('--subtitle-font', help='font family for burned-in subtitles (must be installed)')
     a.add_argument('--dry-run', action='store_true', help='silent placeholder audio, no ElevenLabs credits used'); x = a.parse_args(); B.check_install()
-    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format, jobs=x.jobs)
+    try: run(x.json, x.o, x.t, x.p, dict(c.split('=', 1) for c in x.c), None, x.voice, x.model, x.dry_run, x.scale, x.motion, tts_provider=x.tts, gemini_style=x.gemini_style, format=x.format, jobs=x.jobs, burn_subtitles=x.burn_subtitles, music=x.music, subtitle_font=x.subtitle_font)
     except (RuntimeError, ValueError) as e: a.error(str(e))

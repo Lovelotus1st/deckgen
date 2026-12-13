@@ -163,6 +163,10 @@ python pipeline.py deck.json --tts gemini --jobs 4
 
 Set `settings.video.transition` to `"fade"` to fade to/from black at slide boundaries; `transition_duration` controls the fade in seconds (default 0.5). Chapters are embedded in the MP4 from slide titles, and a YouTube timestamp list is written beside it as `<name>.timestamps.txt`.
 
+Burn primary SRT captions into the MP4 with `--burn-subtitles`, and mix optional background music with automatic narration ducking using `--music music.wav`. The FFmpeg `sidechaincompress` filter lowers the music while narration is present. A relative `--music` path is resolved from the deck JSON directory. Deck settings can also enable these defaults with `settings.video.burn_subtitles`, `settings.video.music` (path relative to the deck JSON), and `settings.video.music_volume` (greater than 0 and at most 1, default 0.25). `--subtitle-font` or `settings.video.subtitle_font` selects an installed font for burned captions.
+
+The HTML deck font can be selected with `settings.font_family`, for example `"Nirmala UI"`. Nirmala UI supports Devanagari and is installed on the Windows environment used to verify this feature (`C:\\Windows\\Fonts\\Nirmala.ttc`). Install a Devanagari font such as Noto Sans Devanagari on other systems before selecting its family name. For burned captions, pass the same name with `--subtitle-font "Nirmala UI"`.
+
 Export slide artwork with Playwright's Chromium PDF and screenshot support:
 
 ```powershell
@@ -392,8 +396,13 @@ Deck settings can select provider defaults:
       "hold": 1.5,
       "motion": "reveal",
       "transition": "fade",
-      "transition_duration": 0.5
-    }
+      "transition_duration": 0.5,
+      "burn_subtitles": false,
+      "music": "music/ambient.wav",
+      "music_volume": 0.25,
+      "subtitle_font": "Nirmala UI"
+    },
+    "font_family": "Nirmala UI"
   }
 }
 ```

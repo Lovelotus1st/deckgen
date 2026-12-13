@@ -13,6 +13,7 @@
         "palette": {"type": "string"},
         "theme": {"type": "string"},
         "format": {"enum": ["16:9", "9:16", "16x9", "9x16"]},
+        "font_family": {"type": "string", "minLength": 1},
         "narration": {"type": "object", "properties": {
           "edge_voice_id": {"type": "string", "minLength": 1}, "voice_id": {"type": "string", "minLength": 1},
           "model_id": {"type": "string", "minLength": 1}, "gemini_voice": {"type": "string", "minLength": 1},
@@ -23,7 +24,10 @@
           "fps": {"type": "integer", "minimum": 1, "maximum": 120},
           "pad": {"type": "number", "minimum": 0}, "hold": {"type": "number", "exclusiveMinimum": 0},
           "motion": {"enum": ["reveal", "full", "off"]}, "transition": {"enum": ["none", "fade"]},
-          "transition_duration": {"type": "number", "exclusiveMinimum": 0}
+          "transition_duration": {"type": "number", "exclusiveMinimum": 0},
+          "burn_subtitles": {"type": "boolean"}, "music": {"type": "string", "minLength": 1},
+          "music_volume": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+          "subtitle_font": {"type": "string", "minLength": 1}
         }, "additionalProperties": true},
         "colors": {"type": "object", "properties": {
           "bg": {"$ref": "#/$defs/color"}, "s1": {"$ref": "#/$defs/color"},

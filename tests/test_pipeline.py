@@ -27,6 +27,8 @@ from build import (
 from pipeline import (
     build_srt,
     build_chapter_outputs,
+    build_assembly_command,
+    ffmpeg_subtitle_filter,
     edge_tts,
     load_env_file,
     GEMINI_DEFAULT_MODEL,
@@ -90,6 +92,25 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(validate_deck(deck), [])
         deck['settings']['video']['transition'] = 'wipe'
         self.assertTrue(any('settings.video.transition' in error for error in validate_deck(deck)))
+        deck['settings']['video'].update(transition='none', music_volume=1.1, burn_subtitles='yes')
+        errors = '\n'.join(validate_deck(deck))
+        self.assertIn('settings.video.music_volume', errors)
+        self.assertIn('settings.video.burn_subtitles', errors)
+
+    def test_music_and_subtitle_assembly_use_ducking_and_subtitle_filter(self):
+        command = build_assembly_command('ffmpeg', 'clips.txt', 'chapters.ffmeta', 'final.mp4',
+                                        'music.wav', 0.2, 'narration.srt', 'Nirmala UI')
+        self.assertTrue(any('sidechaincompress=' in argument for argument in command))
+        self.assertTrue(any(argument.endswith('[mix]') for argument in command))
+        self.assertEqual(command[command.index('-map_chapters') + 1], '2')
+        self.assertIn('libx264', command)
+        subtitle_filter = command[command.index('-vf') + 1]
+        self.assertIn("force_style='FontName=Nirmala UI'", subtitle_filter)
+
+    def test_subtitle_filter_escapes_windows_drive_path(self):
+        value = ffmpeg_subtitle_filter(Path('C:/Captions/नमस्ते.srt'), 'Nirmala UI')
+        self.assertIn(r'C\:/', value)
+        self.assertIn('FontName=Nirmala UI', value)
 
 
 class SlideExportTests(unittest.TestCase):
@@ -203,6 +224,16 @@ class DeckValidationTests(unittest.TestCase):
         self.assertIn(nepali, html)
         self.assertIn(nepali, build_srt([(loaded['timeline'][0]['steps'][0]['voice'], 1.2)]))
         self.assertNotEqual(apply_pronunciations(nepali, {nepali: 'spoken form'}), nepali)
+
+    def test_devanagari_slide_font_can_be_selected_in_deck_settings(self):
+        deck = {'settings': {'font_family': 'Nirmala UI'},
+                'slides': [{'id': 'intro', 'title': 'नमस्कार'}]}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source, output = Path(temp_dir) / 'font.json', Path(temp_dir) / 'font.html'
+            source.write_text(json.dumps(deck, ensure_ascii=False), encoding='utf-8')
+            build_html(source, output)
+            html = output.read_text(encoding='utf-8')
+        self.assertIn('--deck-font:"Nirmala UI",sans-serif', html)
 
     def test_load_deck_rejects_invalid_json_shape(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -385,6 +416,10 @@ class RenderResumeTests(unittest.TestCase):
         changed_other_slide = {'settings': {}, 'slides': [{'id': 'a', 'title': 'A'}, {'id': 'b', 'title': 'Changed'}]}
         self.assertEqual(_render_environment_hash('default', first_deck, None, None, '16:9'),
                          _render_environment_hash('default', changed_other_slide, None, None, '16:9'))
+        changed_font = {'settings': {'font_family': 'Nirmala UI'},
+                        'slides': [{'id': 'a', 'title': 'A'}, {'id': 'b', 'title': 'B'}]}
+        self.assertNotEqual(_render_environment_hash('default', first_deck, None, None, '16:9'),
+                            _render_environment_hash('default', changed_font, None, None, '16:9'))
 
     def test_render_manifest_writes_atomic_checkpoint_and_reloads(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -458,6 +493,8 @@ class RenderResumeTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(script), '--help'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn('--jobs', result.stdout)
+        self.assertIn('--burn-subtitles', result.stdout)
+        self.assertIn('--music', result.stdout)
 
     def test_gemini_cache_hash_changes_for_model(self):
         first = tts_cache_hash('gemini', GEMINI_DEFAULT_VOICE, GEMINI_DEFAULT_MODEL, 'Hello.', None, False)

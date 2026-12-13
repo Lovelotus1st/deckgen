@@ -1,6 +1,6 @@
 :root{--cyan:#4fd1f5;--violet:#9d8cff;--amber:#ffb454;--green:#5be3a1;--red:#ff6b8a;--bg:#0a0d1a;--s1:#121832;--s2:#1a2244;--ln:#2a3560;--tx:#e9edfa;--mu:#8e9acb;color-scheme:dark}
 *{box-sizing:border-box;margin:0}
-html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font-family:Inter,"Segoe UI",system-ui,sans-serif}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font-family:var(--deck-font,Inter,"Segoe UI",system-ui,sans-serif)}
 #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;background:radial-gradient(900px 600px at 92% 0,color-mix(in srgb,var(--violet) 24%,transparent),transparent 65%),var(--bg)}
 .s{position:absolute;inset:0;padding:80px 120px;display:none;flex-direction:column;justify-content:center;gap:44px}.s.on{display:flex}.ctr{align-items:center;text-align:center}
 .k{font-size:28px;color:var(--cyan);font-weight:500;letter-spacing:.04em}
