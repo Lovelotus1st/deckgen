@@ -378,6 +378,8 @@ Deck settings can select provider defaults:
 
 Provider values passed by the UI or CLI override matching deck settings.
 
+The three built-in engines use a shared `TTSProvider` interface for synthesis, voice listing, and audio cache keys. Edge and Gemini voices come from the repository's `edge-voices.json` and `gemini-voices.json` registries; ElevenLabs voice listing uses its API and requires an API key. Transient synthesis failures use the same three-attempt exponential backoff policy. Unit tests use `MockTTSProvider` and do not call provider APIs.
+
 ## Templates and palettes
 
 Templates are listed in `templates/templates.json`.

@@ -12,7 +12,8 @@ GEMINI_DEFAULT_VOICE, GEMINI_DEFAULT_MODEL = 'Kore', 'gemini-3.8-flash-tts'
 EDGE_DEFAULT_VOICE = B.edge_voices()[0][1]
 SUPPORTED_TTS_PROVIDERS = ('edge', 'elevenlabs', 'gemini')
 MAX_PARALLEL_TTS = 3
-EDGE_TTS_MAX_ATTEMPTS = 3
+TTS_MAX_ATTEMPTS = 3
+EDGE_TTS_MAX_ATTEMPTS = TTS_MAX_ATTEMPTS  # kept as a compatibility alias
 
 def validate_tts_provider(provider):
     provider = (provider or 'edge').strip().lower()
@@ -97,6 +98,10 @@ def tts(text, key, voice, model, path, vs=None, lang=None):
         raise RuntimeError('ElevenLabs error %s: %s' % (e.code, e.read().decode('utf8', 'ignore')[:400]))
 
 def edge_tts(text, voice, path, log=print):
+    return EdgeTTSProvider().synthesize(text, None, voice, '', path, log=log)
+
+
+def _edge_tts_once(text, voice, path):
     try:
         import edge_tts
     except ImportError:
@@ -104,30 +109,13 @@ def edge_tts(text, voice, path, log=print):
     async def synthesize():
         communicate = edge_tts.Communicate(text=text, voice=voice)
         await communicate.save(str(path))
-    for attempt in range(EDGE_TTS_MAX_ATTEMPTS):
-        try:
-            try:
-                asyncio.get_running_loop()
-            except RuntimeError:
-                asyncio.run(synthesize())
-            else:
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    executor.submit(asyncio.run, synthesize()).result()
-            return
-        except Exception as e:
-            message = str(e).lower()
-            retryable = any(term in message for term in (
-                'close code 1006', 'service closed the connection', 'connection closed',
-                'connection reset', 'connection refused', 'server disconnected',
-                'rate limit', 'too many requests', '429', 'timed out', 'timeout',
-            ))
-            if not retryable or attempt == EDGE_TTS_MAX_ATTEMPTS - 1:
-                suffix = ' after %d attempts' % EDGE_TTS_MAX_ATTEMPTS if retryable else ''
-                raise RuntimeError('Edge TTS synthesis failed%s: %s' % (suffix, str(e)))
-            delay = 2 ** (attempt + 1) + random.random()
-            log('Edge TTS temporary error; retrying in %.1f seconds (%d/%d): %s' % (
-                delay, attempt + 1, EDGE_TTS_MAX_ATTEMPTS, str(e)))
-            time.sleep(delay)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(synthesize())
+    else:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(asyncio.run, synthesize()).result()
 
 def gemini_tts(text, key, voice, model, path, style=None):
     import base64
@@ -177,13 +165,134 @@ def gemini_tts(text, key, voice, model, path, style=None):
     finally:
         source_path.unlink(missing_ok=True)
 
-def _synthesize_audio(provider, text, key, voice, model, path, voice_settings, language, log, gemini_style=None):
-    if provider == 'elevenlabs':
+class TTSProvider:
+    """Common provider contract for synthesis, voice discovery and cache identity."""
+    name = None
+
+    def synthesize(self, text, key, voice, model, path, voice_settings=None, language=None, style=None, log=print):
+        for attempt in range(TTS_MAX_ATTEMPTS):
+            try:
+                return self._synthesize_once(text, key, voice, model, pathlib.Path(path), voice_settings, language, style, log)
+            except Exception as e:
+                retryable = self._is_retryable(e)
+                if not retryable or attempt == TTS_MAX_ATTEMPTS - 1:
+                    raise self._format_error(e, retried=retryable) from e
+                delay = 2 ** (attempt + 1) + random.random()
+                log('%s temporary error; retrying in %.1f seconds (%d/%d): %s' % (
+                    self.name, delay, attempt + 1, TTS_MAX_ATTEMPTS, str(e)))
+                time.sleep(delay)
+
+    def _synthesize_once(self, text, key, voice, model, path, voice_settings, language, style, log):
+        raise NotImplementedError
+
+    def _is_retryable(self, error):
+        code = getattr(error, 'code', None)
+        if code in (408, 425, 429) or (isinstance(code, int) and 500 <= code <= 599):
+            return True
+        message = str(error).lower()
+        if any(' %d:' % status in message for status in (408, 425, 429, 500, 502, 503, 504)):
+            return True
+        return any(term in message for term in (
+            'close code 1006', 'service closed the connection', 'connection closed',
+            'connection reset', 'connection refused', 'server disconnected',
+            'rate limit', 'too many requests', 'http 408', 'http 425', 'http 429',
+            'http 500', 'http 502', 'http 503', 'http 504', 'timed out', 'timeout',
+        ))
+
+    def _format_error(self, error, retried=False):
+        return error
+
+    def list_voices(self, key=None):
+        raise NotImplementedError
+
+    def cache_key(self, voice, model, text, voice_settings=None, dry_run=False, style=None):
+        return tts_cache_hash(self.name, voice, model, text, voice_settings, dry_run, style)
+
+
+class EdgeTTSProvider(TTSProvider):
+    name = 'edge'
+
+    def _synthesize_once(self, text, key, voice, model, path, voice_settings, language, style, log):
+        _edge_tts_once(text, voice, path)
+
+    def _format_error(self, error, retried=False):
+        if str(error).startswith('Edge TTS missing.'):
+            return error
+        suffix = ' after %d attempts' % TTS_MAX_ATTEMPTS if retried else ''
+        return RuntimeError('Edge TTS synthesis failed%s: %s' % (suffix, str(error)))
+
+    def list_voices(self, key=None):
+        return B.edge_voices()
+
+
+class ElevenLabsTTSProvider(TTSProvider):
+    name = 'elevenlabs'
+
+    def _synthesize_once(self, text, key, voice, model, path, voice_settings, language, style, log):
         tts(text, key, voice, model, path, voice_settings, language)
-    elif provider == 'gemini':
-        gemini_tts(text, key, voice, model, path, gemini_style)
-    else:
-        edge_tts(text, voice, path, log)
+
+    def list_voices(self, key=None):
+        if not key:
+            raise RuntimeError('ElevenLabs API key is required to list voices.')
+        req = urllib.request.Request('https://api.elevenlabs.io/v1/voices', headers={'xi-api-key': key})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                payload = json.loads(response.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError('ElevenLabs error %s: %s' % (e.code, e.read().decode('utf8', 'ignore')[:400]))
+        return [(str(v.get('name', v.get('voice_id', ''))), str(v.get('voice_id', '')))
+                for v in payload.get('voices', []) if v.get('voice_id')]
+
+
+class GeminiTTSProvider(TTSProvider):
+    name = 'gemini'
+
+    def _synthesize_once(self, text, key, voice, model, path, voice_settings, language, style, log):
+        gemini_tts(text, key, voice, model, path, style)
+
+    def list_voices(self, key=None):
+        return B.gemini_voices()
+
+
+class MockTTSProvider(TTSProvider):
+    """Deterministic provider for tests; it never makes a network request."""
+    name = 'mock'
+
+    def __init__(self, voices=None, audio=b'mock audio', failures=()):
+        self.voices = list(voices or [('Mock voice', 'mock-voice')])
+        self.audio = audio
+        self.failures = list(failures)
+        self.calls = 0
+
+    def _synthesize_once(self, text, key, voice, model, path, voice_settings, language, style, log):
+        self.calls += 1
+        if self.failures:
+            failure = self.failures.pop(0)
+            if failure:
+                raise failure
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.audio)
+
+    def list_voices(self, key=None):
+        return list(self.voices)
+
+
+TTS_PROVIDER_TYPES = {
+    'edge': EdgeTTSProvider,
+    'elevenlabs': ElevenLabsTTSProvider,
+    'gemini': GeminiTTSProvider,
+}
+
+
+def get_tts_provider(name):
+    name = validate_tts_provider(name)
+    return TTS_PROVIDER_TYPES[name]()
+
+
+def _synthesize_audio(provider, text, key, voice, model, path, voice_settings, language, log, gemini_style=None):
+    provider_impl = get_tts_provider(provider) if isinstance(provider, str) else provider
+    provider_impl.synthesize(
+        text, key, voice, model, path, voice_settings, language, gemini_style, log)
 
 def run(json_path, out=None, template='default', palette=None, colors=None, api_key=None, voice=None, model=None,
         dry_run=False, scale=1, motion=None, log=print, tts_provider='edge', gemini_style=None, format='16:9'):
@@ -215,6 +324,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
         voice = voice or nar.get('edge_voice_id') or os.environ.get('EDGE_TTS_VOICE') or EDGE_DEFAULT_VOICE
         model = model or ''
         key = api_key or None
+    tts_engine = get_tts_provider(tts_provider)
     fps, pad, hold = int(vid.get('fps', 30)), float(vid.get('pad', 0.5)), float(vid.get('hold', 1.5))
     motion = motion or vid.get('motion', 'reveal')
     if motion not in ('reveal', 'full', 'off'): raise RuntimeError('motion must be reveal, full or off')
@@ -240,7 +350,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                 if not text: continue
                 name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1)
                 audio = wd / 'audio' / (name + '.mp3')
-                h = tts_cache_hash(tts_provider, voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
+                h = tts_engine.cache_key(voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
                 if mf.get(name, {}).get('hash') != h or not audio.is_file():
                     audio_jobs[name] = (n, text, audio)
         pending_audio = {}
@@ -253,14 +363,14 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                     except StopIteration: return
                     log('[%d/%d] %s narrating…' % (n, len(plan), name))
                     pending_audio[name] = audio_pool.submit(
-                        _synthesize_audio, tts_provider, text, key, voice, model, audio,
+                        _synthesize_audio, tts_engine, text, key, voice, model, audio,
                         nar.get('voice_settings'), nar.get('language_code'), log, gemini_style)
             fill_audio_queue()
             for n, p in enumerate(plan, 1):
                 name = '%02d_%02d' % (p['slideIndex'] + 1, p['step'] + 1); narration = p['voice'].strip(); text = prepare_tts_text(narration); audio = None; dur = float(p['hold'] or hold)
                 if text:
                     audio = wd / 'audio' / (name + '.mp3')
-                    h = tts_cache_hash(tts_provider, voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
+                    h = tts_engine.cache_key(voice, model, text, nar.get('voice_settings'), dry_run, gemini_style)
                     if mf.get(name, {}).get('hash') == h and audio.is_file(): log('[%d/%d] %s audio cached' % (n, len(plan), name))
                     else:
                         if dry_run:

@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from build import (
     OUTPUT_DIR,
@@ -30,6 +30,12 @@ from pipeline import (
     prepare_tts_text,
     tts_cache_hash,
     validate_tts_provider,
+    TTSProvider,
+    EdgeTTSProvider,
+    ElevenLabsTTSProvider,
+    GeminiTTSProvider,
+    MockTTSProvider,
+    get_tts_provider,
 )
 
 
@@ -210,6 +216,45 @@ class TtsProviderTests(unittest.TestCase):
     def test_rejects_unsupported_provider(self):
         with self.assertRaisesRegex(RuntimeError, 'Unsupported TTS provider'):
             validate_tts_provider('kokoro')
+
+    def test_builtin_providers_implement_common_interface(self):
+        providers = [get_tts_provider(name) for name in ('edge', 'elevenlabs', 'gemini')]
+        self.assertTrue(all(isinstance(provider, TTSProvider) for provider in providers))
+        self.assertIsInstance(providers[0], EdgeTTSProvider)
+        self.assertIsInstance(providers[1], ElevenLabsTTSProvider)
+        self.assertIsInstance(providers[2], GeminiTTSProvider)
+        self.assertEqual(providers[0].list_voices(), edge_voices())
+        self.assertEqual(providers[2].list_voices(), gemini_voices())
+
+    def test_provider_cache_key_preserves_existing_hash(self):
+        for name, voice, model in (
+            ('edge', 'en-US-AndrewNeural', ''),
+            ('elevenlabs', 'voice-1', 'eleven_multilingual_v2'),
+            ('gemini', 'Kore', GEMINI_DEFAULT_MODEL),
+        ):
+            with self.subTest(provider=name):
+                provider = get_tts_provider(name)
+                self.assertEqual(
+                    provider.cache_key(voice, model, 'Hello.', {'stability': 0.5}, False, 'friendly'),
+                    tts_cache_hash(name, voice, model, 'Hello.', {'stability': 0.5}, False, 'friendly'),
+                )
+
+    def test_elevenlabs_voice_listing_uses_key_and_normalizes_results(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"voices":[{"name":"Test Voice","voice_id":"voice-1"}]}'
+        with patch('pipeline.urllib.request.urlopen', return_value=response) as urlopen:
+            voices = ElevenLabsTTSProvider().list_voices('test-key')
+        self.assertEqual(voices, [('Test Voice', 'voice-1')])
+        self.assertEqual(urlopen.call_args.args[0].get_header('Xi-api-key'), 'test-key')
+
+    def test_mock_provider_synthesizes_without_network_and_retries_centrally(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch('pipeline.time.sleep') as sleep:
+            output = Path(temp_dir) / 'nested' / 'voice.mp3'
+            provider = MockTTSProvider(failures=[RuntimeError('HTTP 503 unavailable'), None])
+            provider.synthesize('Hello', None, 'mock-voice', '', output, log=lambda _: None)
+            self.assertEqual(output.read_bytes(), b'mock audio')
+            self.assertEqual(provider.calls, 2)
+        sleep.assert_called_once()
 
     def test_cache_hash_changes_for_provider_and_voice(self):
         edge = tts_cache_hash('edge', 'en-US-AndrewNeural', '', 'Hello.', None, False)
