@@ -827,6 +827,7 @@ def run(json_path, out=None, template='default', palette=None, colors=None, api_
                             audio_steps[name] = {'audio': job['audio'], 'hash': job['hash'], 'duration': duration,
                                                  'narration': job['narration'], 'voice_id': job['voice_id'],
                                                  'language_code': job['language_code']}
+                            log('[%d/%d] %s audio ready' % (job['number'], len(plan), name))
                         except Exception as e:
                             audio_errors.append((name, e))
                 if audio_errors:

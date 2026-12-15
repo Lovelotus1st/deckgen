@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deck Generator UI:  python ui.py"""
-import queue, threading, webbrowser, tkinter as tk
+import queue, re, threading, time, webbrowser, tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, colorchooser, scrolledtext
 import build as B, pipeline as P
@@ -99,7 +99,9 @@ class App(tk.Tk):
         row(19, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
         s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=20, column=1, pady=8, sticky='ew', padx=8)
         s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=21, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(21, weight=1)
-        s.msg = ttk.Label(f, text='Choose a JSON file to begin.', wraplength=680, justify='left'); s.msg.grid(row=22, column=0, columnspan=3, sticky='w')
+        s.progress = ttk.Progressbar(f, mode='determinate', maximum=100)
+        s.progress.grid(row=22, column=0, columnspan=3, sticky='ew', pady=(6, 2))
+        s.msg = ttk.Label(f, text='Choose a JSON file to begin.', wraplength=680, justify='left'); s.msg.grid(row=23, column=0, columnspan=3, sticky='w')
         for v in (s.json, s.tpl, s.pal): v.trace_add('write', lambda *_: s.changed())
         s.tts_provider.trace_add('write', lambda *_: s.switch_tts_provider())
         s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw())
@@ -295,21 +297,65 @@ class App(tk.Tk):
                  api_key=api_key or None, voice=voice, model=model or None,
                  dry_run=s.dry.get(), scale=2 if s.scale.get() == '4K' else 1, motion=MOTION[s.motion.get()],
                  tts_provider=tts_provider, gemini_style=gemini_style, format=s.format.get(), jobs=jobs)
-        s.busy = True; s.vb.config(state='disabled'); s.msg.config(text='Working…'); s.put('--- start ---')
+        s.busy = True; s.vb.config(state='disabled'); s.progress_phase = 'preparing'; s.progress_plan = None
+        s.progress_audio_done = set(); s.progress_video_done = set(); s.progress_started = time.monotonic()
+        s.progress['value'] = 0; s.msg.config(text='Preparing video…'); s.put('--- start ---')
         threading.Thread(target=s.work, args=(a,), daemon=True).start()
     def work(s, a):
         try: o = P.run(log=lambda m: s.q.put(('log', m)), **a); s.q.put(('done', str(o)))
         except Exception as e: s.q.put(('err', str(e)))
     def put(s, m):
         s.log.config(state='normal'); s.log.insert('end', m + '\n'); s.log.see('end'); s.log.config(state='disabled')
+    def update_progress(s, message):
+        plan = re.search(r'Plan: (\d+) states, (\d+) with narration', message)
+        if plan:
+            s.progress_plan = (int(plan.group(1)), int(plan.group(2)))
+        item = re.search(r'\[(\d+)/(\d+)\] (.+?) (audio cached|audio ready|narrating\?|clip cached|frames cached|frame cached|[0-9.]+s)', message)
+        if item:
+            name, status = item.group(3), item.group(4)
+            if status in ('audio cached', 'audio ready'):
+                s.progress_audio_done.add(name)
+            elif status == 'clip cached' or status.endswith('s'):
+                s.progress_video_done.add(name)
+        if not hasattr(s, 'progress_started'):
+            return
+        if 'Assembling MP4' in message:
+            s.progress_phase = 'assembling'
+        elif 'Building deck HTML' in message:
+            s.progress_phase = 'preparing'
+        elif item and item.group(4) in ('audio cached', 'audio ready', 'narrating?'):
+            s.progress_phase = 'narrating'
+        elif item:
+            s.progress_phase = 'rendering'
+        if 'Done:' in message:
+            s.progress['value'] = 100
+            return
+        value = 3.0
+        if s.progress_plan:
+            states, narration = s.progress_plan
+            audio_part = min(1, len(s.progress_audio_done) / max(1, narration))
+            video_part = min(1, len(s.progress_video_done) / max(1, states))
+            value += 42 * audio_part + 49 * video_part
+        if getattr(s, 'progress_phase', '') == 'assembling':
+            value = max(value, 96)
+        s.progress['value'] = min(value, 99)
+        elapsed = time.monotonic() - s.progress_started
+        estimate = ''
+        if elapsed >= 15 and value >= 8:
+            remaining = elapsed * (100 - value) / value
+            estimate = ' · rough ETA ' + ('under 1 min' if remaining < 60 else '1–3 min' if remaining < 180 else '3–5 min' if remaining < 300 else '5+ min')
+        phase = getattr(s, 'progress_phase', 'preparing')
+        label = {'preparing': 'Preparing video', 'narrating': 'Creating narration', 'rendering': 'Rendering slides', 'assembling': 'Assembling MP4'}.get(phase, 'Working')
+        s.msg.config(text=label + estimate)
     def poll(s):
         while not s.q.empty():
             k, m = s.q.get()
-            if k == 'log': s.put(m)
+            if k == 'log': s.put(m); s.update_progress(m)
             else:
                 s.busy = False; s.changed()
-                if k == 'done': s.put('Finished: ' + m); s.msg.config(text='Created ' + m)
-                else: s.put('ERROR: ' + m); s.msg.config(text='Failed'); messagebox.showerror('Video failed', m)
+                if k == 'done': s.progress['value'] = 100; s.put('Finished: ' + m); s.msg.config(text='Created ' + m)
+                else: s.progress.stop(); s.put('ERROR: ' + m); s.msg.config(text='Failed'); messagebox.showerror('Video failed', m)
+        if s.busy: s.update_progress('')
         s.after(100, s.poll)
 
 if __name__ == '__main__':
