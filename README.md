@@ -124,15 +124,11 @@ Or double-click `run_ui.bat`.
 
 In the GUI:
 
-1. Select a deck JSON file.
-2. Choose a template and palette.
-3. Optionally customize palette colors by clicking a color swatch.
-4. Use **Preview timeline step** to open one selected reveal state without rendering a video. If that step's narration audio is cached for the selected provider and voice settings, it plays while the browser preview opens.
-5. Use **Generate HTML deck** to create an interactive HTML deck.
-6. Choose Edge TTS, ElevenLabs, or Gemini for an MP4.
-7. Configure the provider, voice, model, and Gemini style.
-8. Use **Dry run** for a silent preview with estimated narration timing.
-9. Set **jobs** to control parallel synthesis and rendering, then use **Generate narrated MP4**.
+1. Select a deck JSON file in the shared **Deck source** field.
+2. In **HTML deck**, choose a template and palette, optionally customize colors, then generate the interactive deck. Use **Preview timeline step** to open one reveal state without rendering a video; matching cached narration plays when available.
+3. In **Narrated video**, choose Edge TTS, ElevenLabs, or Gemini and configure the voice options for that provider.
+4. Open **Advanced video settings** for format, resolution, motion, parallel jobs, and dry run.
+5. Choose an output path and generate the video. The progress area shows the current phase and a rough ETA; expand **Show build log** for detailed messages.
 
 ### Command line: HTML
 

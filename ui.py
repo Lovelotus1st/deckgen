@@ -8,9 +8,35 @@ import build as B, pipeline as P
 AUTO = '(from JSON / template default)'
 MOTION = {'Smooth reveals': 'reveal', 'Full motion (slow)': 'full', 'Stills only (fast)': 'off'}
 
+class ScrollableFrame(ttk.Frame):
+    """A small scrollable container for settings pages on shorter screens."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.columnconfigure(0, weight=1); self.rowconfigure(0, weight=1)
+        background = ttk.Style(self).lookup('TFrame', 'background')
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=background or '#f0f0f0')
+        self.scrollbar = ttk.Scrollbar(self, orient='vertical', command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.canvas.grid(row=0, column=0, sticky='nsew')
+        self.scrollbar.grid(row=0, column=1, sticky='ns')
+        self.content = ttk.Frame(self.canvas, padding=(4, 4, 10, 12))
+        self.window = self.canvas.create_window((0, 0), window=self.content, anchor='nw')
+        self.content.bind('<Configure>', lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox('all')))
+        self.canvas.bind('<Configure>', lambda e: self.canvas.itemconfigure(self.window, width=e.width))
+        self.canvas.bind('<Enter>', self._wheel_on); self.canvas.bind('<Leave>', self._wheel_off)
+
+    def _wheel_on(self, _event=None):
+        self.canvas.bind_all('<MouseWheel>', self._wheel)
+
+    def _wheel_off(self, _event=None):
+        self.canvas.unbind_all('<MouseWheel>')
+
+    def _wheel(self, event):
+        self.canvas.yview_scroll(-1 * int(event.delta / 120), 'units')
+
 class App(tk.Tk):
     def __init__(s):
-        super().__init__(); s.title('Deck Generator'); s.minsize(700, 700); s.over = {}; s.q = queue.Queue(); s.busy = False
+        super().__init__(); s.title('Deck Generator'); s.geometry('900x760'); s.minsize(720, 600); s.over = {}; s.q = queue.Queue(); s.busy = False
         V = lambda v='': tk.StringVar(value=v)
         s.json, s.out, s.mp4, s.tpl, s.pal = V(), V(), V(), V('default'), V(AUTO)
         s.key, s.voice, s.edge_voice, s.model, s.scale, s.motion, s.format = V(P.os.environ.get('ELEVENLABS_API_KEY') or P.load_keyring_api_key('elevenlabs')), V(P.DEFAULT_VOICE), V(P.EDGE_DEFAULT_VOICE), V(P.DEFAULT_MODEL), V('1080p'), V('Smooth reveals'), V('16:9')
@@ -20,115 +46,174 @@ class App(tk.Tk):
         s.gemini_key = V(P.gemini_api_key() or '')
         s.tts_provider = V('Edge TTS')
         s.open, s.dry, s.show = tk.BooleanVar(value=True), tk.BooleanVar(value=False), tk.BooleanVar(value=False)
-        f = ttk.Frame(s, padding=16); f.pack(fill='both', expand=True); f.columnconfigure(1, weight=1)
-        def row(r, label, w, btn=None, cmd=None, sticky='ew'):
-            lab = ttk.Label(f, text=label); lab.grid(row=r, column=0, sticky='w', pady=4); w.grid(row=r, column=1, sticky=sticky, padx=8)
-            if btn: ttk.Button(f, text=btn, command=cmd).grid(row=r, column=2)
-            return lab
-        row(0, 'JSON file *', ttk.Entry(f, textvariable=s.json), 'Browse…', s.pick_json)
-        s.tbox = ttk.Combobox(f, textvariable=s.tpl, values=list(B.templates()), state='readonly'); row(1, 'Template', s.tbox)
-        s.desc = ttk.Label(f, foreground='#666'); s.desc.grid(row=2, column=1, sticky='w', padx=8)
-        s.pbox = ttk.Combobox(f, textvariable=s.pal, values=[AUTO] + list(B.palettes()), state='readonly'); row(3, 'Color palette', s.pbox, 'Reset colors', s.reset)
-        s.cv = tk.Canvas(f, height=46, highlightthickness=0); s.cv.grid(row=4, column=1, sticky='ew', padx=8)
-        ttk.Label(f, text='Click a swatch to change that color', foreground='#666').grid(row=5, column=1, sticky='w', padx=8)
-        row(6, 'Output HTML', ttk.Entry(f, textvariable=s.out), 'Save as…', lambda: s.save(s.out, '.html', 'HTML'))
-        ttk.Checkbutton(f, text='Open in browser when done', variable=s.open).grid(row=7, column=1, sticky='w', padx=8)
-        s.go = ttk.Button(f, text='Generate HTML deck', command=s.generate, state='disabled'); s.go.grid(row=8, column=1, pady=8, sticky='ew', padx=8)
-        s.preview = ttk.Button(f, text='Preview timeline step…', command=s.preview_steps, state='disabled'); s.preview.grid(row=8, column=2, padx=8)
-        ttk.Separator(f).grid(row=9, column=0, columnspan=3, sticky='ew', pady=8)
-        ttk.Label(f, text='Narrated MP4', font=('Segoe UI', 11, 'bold')).grid(row=10, column=0, sticky='w')
-        s.ttsbox = ttk.Combobox(f, textvariable=s.tts_provider, values=['Edge TTS', 'ElevenLabs', 'Gemini'], state='readonly')
-        row(11, 'TTS Engine', s.ttsbox)
-        s.edge_voice_label = ttk.Label(f, text='Edge TTS Voice')
+        style = ttk.Style(s)
+        style.configure('AppTitle.TLabel', font=('Segoe UI', 18, 'bold'))
+        style.configure('Section.TLabelframe', padding=12)
+        style.configure('Section.TLabelframe.Label', font=('Segoe UI', 10, 'bold'))
+        style.configure('Primary.TButton', font=('Segoe UI', 10, 'bold'), padding=(12, 7))
+        s.columnconfigure(0, weight=1); s.rowconfigure(2, weight=1); s.rowconfigure(3, weight=1)
+
+        header = ttk.Frame(s, padding=(20, 16, 20, 8)); header.grid(row=0, column=0, sticky='ew'); header.columnconfigure(0, weight=1)
+        ttk.Label(header, text='Deck Generator', style='AppTitle.TLabel').grid(row=0, column=0, sticky='w')
+        ttk.Label(header, text='Build an interactive deck or turn it into a narrated video.', foreground='#666').grid(row=1, column=0, sticky='w', pady=(2, 0))
+
+        source = ttk.LabelFrame(s, text='Deck source', style='Section.TLabelframe', padding=10)
+        source.grid(row=1, column=0, sticky='ew', padx=20, pady=(4, 8)); source.columnconfigure(0, weight=1)
+        s.source_hint = ttk.Label(source, text='Choose a JSON deck to enable the build options.', foreground='#666')
+        s.source_hint.grid(row=0, column=0, sticky='w', pady=(0, 5))
+        s.source_entry = ttk.Entry(source, textvariable=s.json)
+        s.source_entry.grid(row=1, column=0, sticky='ew', padx=(0, 8))
+        ttk.Button(source, text='Browse…', command=s.pick_json).grid(row=1, column=1, sticky='ew')
+
+        s.tabs = ttk.Notebook(s); s.tabs.grid(row=2, column=0, sticky='nsew', padx=20, pady=(0, 8))
+        s.html_scroll = ScrollableFrame(s.tabs); s.video_scroll = ScrollableFrame(s.tabs)
+        s.tabs.add(s.html_scroll, text='HTML deck')
+        s.tabs.add(s.video_scroll, text='Narrated video')
+        hf, vf = s.html_scroll.content, s.video_scroll.content
+        hf.columnconfigure(0, weight=1); vf.columnconfigure(0, weight=1)
+
+        design = ttk.LabelFrame(hf, text='Look and feel', style='Section.TLabelframe')
+        design.grid(row=0, column=0, sticky='ew', pady=(0, 10)); design.columnconfigure(1, weight=1)
+        ttk.Label(design, text='Template').grid(row=0, column=0, sticky='w', padx=(0, 10), pady=4)
+        s.tbox = ttk.Combobox(design, textvariable=s.tpl, values=list(B.templates()), state='readonly'); s.tbox.grid(row=0, column=1, sticky='ew', pady=4)
+        s.desc = ttk.Label(design, foreground='#666', wraplength=620); s.desc.grid(row=1, column=1, sticky='w', pady=(0, 6))
+        ttk.Label(design, text='Palette').grid(row=2, column=0, sticky='w', padx=(0, 10), pady=4)
+        s.pbox = ttk.Combobox(design, textvariable=s.pal, values=[AUTO] + list(B.palettes()), state='readonly'); s.pbox.grid(row=2, column=1, sticky='ew', pady=4)
+        ttk.Button(design, text='Reset colors', command=s.reset).grid(row=2, column=2, padx=(8, 0))
+        s.cv = tk.Canvas(design, height=48, highlightthickness=0, borderwidth=0, background=style.lookup('TFrame', 'background') or '#f0f0f0'); s.cv.grid(row=3, column=0, columnspan=3, sticky='ew', pady=(8, 2))
+        ttk.Label(design, text='Select a color swatch to customize it.', foreground='#666').grid(row=4, column=0, columnspan=3, sticky='w')
+
+        html_output = ttk.LabelFrame(hf, text='HTML output', style='Section.TLabelframe')
+        html_output.grid(row=1, column=0, sticky='ew'); html_output.columnconfigure(0, weight=1)
+        output_row = ttk.Frame(html_output); output_row.grid(row=0, column=0, sticky='ew'); output_row.columnconfigure(0, weight=1)
+        ttk.Entry(output_row, textvariable=s.out).grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        ttk.Button(output_row, text='Save as…', command=lambda: s.save(s.out, '.html', 'HTML')).grid(row=0, column=1)
+        html_actions = ttk.Frame(html_output); html_actions.grid(row=1, column=0, sticky='ew', pady=(10, 0)); html_actions.columnconfigure(0, weight=1)
+        ttk.Checkbutton(html_actions, text='Open in browser when done', variable=s.open).grid(row=0, column=0, sticky='w')
+        s.preview = ttk.Button(html_actions, text='Preview timeline step…', command=s.preview_steps, state='disabled'); s.preview.grid(row=0, column=1, padx=(6, 6))
+        s.go = ttk.Button(html_actions, text='Generate HTML deck', command=s.generate, state='disabled', style='Primary.TButton'); s.go.grid(row=0, column=2)
+
+        narration = ttk.LabelFrame(vf, text='Narration', style='Section.TLabelframe')
+        narration.grid(row=0, column=0, sticky='ew', pady=(0, 10)); narration.columnconfigure(1, weight=1)
+        ttk.Label(narration, text='TTS provider').grid(row=0, column=0, sticky='w', padx=(0, 10), pady=4)
+        s.ttsbox = ttk.Combobox(narration, textvariable=s.tts_provider, values=['Edge TTS', 'ElevenLabs', 'Gemini'], state='readonly', width=20)
+        s.ttsbox.grid(row=0, column=1, sticky='w', pady=4)
+        s.provider_fields = ttk.Frame(narration); s.provider_fields.grid(row=1, column=0, columnspan=2, sticky='ew', pady=(6, 0)); s.provider_fields.columnconfigure(1, weight=1)
+        s.edge_voice_label = ttk.Label(s.provider_fields, text='Voice')
         s.edge_voice_options = B.edge_voices()
         s.edge_voice_labels = {label: voice_id for label, voice_id in s.edge_voice_options}
         s.edge_voice_box = ttk.Combobox(
-            f,
+            s.provider_fields,
             textvariable=s.edge_voice,
             values=list(s.edge_voice_labels),
             state='normal',
         )
-        s.edge_voice_label.grid(row=12, column=0, sticky='w', pady=4)
-        s.edge_voice_box.grid(row=12, column=1, sticky='ew', padx=8)
-        s.ke_label = ttk.Label(f, text='ElevenLabs API key')
-        s.ke = ttk.Entry(f, textvariable=s.key, show='•')
-        s.ke_label.grid(row=12, column=0, sticky='w', pady=4)
-        s.ke.grid(row=12, column=1, sticky='ew', padx=8)
-        s.show_key = ttk.Checkbutton(f, text='Show key (kept in memory only, never saved)', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•'))
-        s.show_key.grid(row=13, column=1, sticky='w', padx=8)
-        s.save_key = ttk.Button(f, text='Save key to OS keyring', command=s.store_api_key)
-        s.save_key.grid(row=13, column=2, sticky='e', padx=8)
-        s.voice_label = ttk.Label(f, text='Voice ID')
-        s.voice_entry = ttk.Entry(f, textvariable=s.voice)
-        s.voice_label.grid(row=14, column=0, sticky='w', pady=4)
-        s.voice_entry.grid(row=14, column=1, sticky='ew', padx=8)
-        s.model_label = ttk.Label(f, text='Model ID')
-        s.model_entry = ttk.Entry(f, textvariable=s.model)
-        s.model_label.grid(row=15, column=0, sticky='w', pady=4)
-        s.model_entry.grid(row=15, column=1, sticky='ew', padx=8)
-        s.gemini_voice_label = ttk.Label(f, text='Gemini Voice')
+        s.ke_label = ttk.Label(s.provider_fields, text='API key')
+        s.ke = ttk.Entry(s.provider_fields, textvariable=s.key, show='•')
+        s.show_key = ttk.Checkbutton(s.provider_fields, text='Show key', variable=s.show, command=lambda: s.ke.config(show='' if s.show.get() else '•'))
+        s.save_key = ttk.Button(s.provider_fields, text='Save key to OS keyring', command=s.store_api_key)
+        s.voice_label = ttk.Label(s.provider_fields, text='Voice')
+        s.voice_entry = ttk.Entry(s.provider_fields, textvariable=s.voice)
+        s.model_label = ttk.Label(s.provider_fields, text='Model')
+        s.model_entry = ttk.Entry(s.provider_fields, textvariable=s.model)
+        s.gemini_voice_label = ttk.Label(s.provider_fields, text='Voice')
         s.gemini_voice_options = B.gemini_voices()
         s.gemini_voice_labels = {label: voice_id for label, voice_id in s.gemini_voice_options}
         s.gemini_voice_box = ttk.Combobox(
-            f, textvariable=s.gemini_voice,
+            s.provider_fields, textvariable=s.gemini_voice,
             values=list(s.gemini_voice_labels),
             state='normal',
         )
-        s.gemini_voice_label.grid(row=14, column=0, sticky='w', pady=4)
-        s.gemini_voice_box.grid(row=14, column=1, sticky='ew', padx=8)
-        s.gemini_model_label = ttk.Label(f, text='Gemini Model')
-        s.gemini_model_entry = ttk.Entry(f, textvariable=s.gemini_model)
-        s.gemini_model_label.grid(row=15, column=0, sticky='w', pady=4)
-        s.gemini_model_entry.grid(row=15, column=1, sticky='ew', padx=8)
+        s.gemini_model_label = ttk.Label(s.provider_fields, text='Model')
+        s.gemini_model_entry = ttk.Entry(s.provider_fields, textvariable=s.gemini_model)
         s.gemini_style_options = B.gemini_styles()
         s.gemini_style_labels = {label: style_id for label, style_id, _ in s.gemini_style_options}
-        s.gemini_style_label = ttk.Label(f, text='Gemini Style')
+        s.gemini_style_label = ttk.Label(s.provider_fields, text='Speaking style')
         s.gemini_style_box = ttk.Combobox(
-            f, textvariable=s.gemini_style,
+            s.provider_fields, textvariable=s.gemini_style,
             values=list(s.gemini_style_labels),
             state='readonly',
         )
-        s.gemini_style_label.grid(row=16, column=0, sticky='w', pady=4)
-        s.gemini_style_box.grid(row=16, column=1, sticky='ew', padx=8)
-        rf = ttk.Frame(f); rf.columnconfigure((0, 1, 2, 3), weight=1)
-        ttk.Combobox(rf, textvariable=s.format, values=['16:9', '9:16'], state='readonly', width=8).grid(row=0, column=0, sticky='ew', padx=(0, 6))
-        ttk.Combobox(rf, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=8).grid(row=0, column=1, sticky='ew', padx=(0, 6))
-        ttk.Combobox(rf, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=0, column=2, sticky='ew', padx=(0, 6))
-        ttk.Spinbox(rf, from_=1, to=8, textvariable=s.jobs, width=5).grid(row=0, column=3, sticky='ew'); row(17, 'Format / resolution / motion / jobs', rf)
-        ttk.Checkbutton(f, text='Dry run: silent placeholder audio, uses no credits', variable=s.dry).grid(row=18, column=1, sticky='w', padx=8)
-        row(19, 'Output MP4', ttk.Entry(f, textvariable=s.mp4), 'Save as…', lambda: s.save(s.mp4, '.mp4', 'MP4'))
-        s.vb = ttk.Button(f, text='Generate narrated MP4', command=s.make_video, state='disabled'); s.vb.grid(row=20, column=1, pady=8, sticky='ew', padx=8)
-        s.log = scrolledtext.ScrolledText(f, height=9, state='disabled', font=('Consolas', 9)); s.log.grid(row=21, column=0, columnspan=3, sticky='nsew'); f.rowconfigure(21, weight=1)
-        s.progress = ttk.Progressbar(f, mode='determinate', maximum=100)
-        s.progress.grid(row=22, column=0, columnspan=3, sticky='ew', pady=(6, 2))
-        s.msg = ttk.Label(f, text='Choose a JSON file to begin.', wraplength=680, justify='left'); s.msg.grid(row=23, column=0, columnspan=3, sticky='w')
+
+        advanced = ttk.LabelFrame(vf, text='Advanced video settings', style='Section.TLabelframe')
+        s.advanced_frame = advanced
+        s.advanced_open = tk.BooleanVar(value=False)
+        s.advanced_toggle = ttk.Checkbutton(vf, text='Show advanced video settings', variable=s.advanced_open, command=s.toggle_advanced)
+        s.advanced_toggle.grid(row=1, column=0, sticky='w', pady=(0, 6))
+        advanced.columnconfigure(1, weight=1)
+        ttk.Label(advanced, text='Format').grid(row=0, column=0, sticky='w', padx=(0, 10), pady=4)
+        ttk.Combobox(advanced, textvariable=s.format, values=['16:9', '9:16'], state='readonly', width=12).grid(row=0, column=1, sticky='ew', pady=4)
+        ttk.Label(advanced, text='Resolution').grid(row=1, column=0, sticky='w', padx=(0, 10), pady=4)
+        ttk.Combobox(advanced, textvariable=s.scale, values=['1080p', '4K'], state='readonly', width=12).grid(row=1, column=1, sticky='ew', pady=4)
+        ttk.Label(advanced, text='Motion').grid(row=2, column=0, sticky='w', padx=(0, 10), pady=4)
+        ttk.Combobox(advanced, textvariable=s.motion, values=list(MOTION), state='readonly').grid(row=2, column=1, sticky='ew', pady=4)
+        ttk.Label(advanced, text='Parallel jobs').grid(row=3, column=0, sticky='w', padx=(0, 10), pady=4)
+        ttk.Spinbox(advanced, from_=1, to=8, textvariable=s.jobs, width=8).grid(row=3, column=1, sticky='w', pady=4)
+        ttk.Checkbutton(advanced, text='Dry run (silent placeholder audio; uses no credits)', variable=s.dry).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 2))
+
+        video_output = ttk.LabelFrame(vf, text='Video output', style='Section.TLabelframe')
+        video_output.grid(row=3, column=0, sticky='ew', pady=(10, 0)); video_output.columnconfigure(0, weight=1)
+        video_path = ttk.Frame(video_output); video_path.grid(row=0, column=0, sticky='ew'); video_path.columnconfigure(0, weight=1)
+        ttk.Entry(video_path, textvariable=s.mp4).grid(row=0, column=0, sticky='ew', padx=(0, 8))
+        ttk.Button(video_path, text='Save as…', command=lambda: s.save(s.mp4, '.mp4', 'MP4')).grid(row=0, column=1)
+        s.vb = ttk.Button(video_output, text='Generate narrated video', command=s.make_video, state='disabled', style='Primary.TButton')
+        s.vb.grid(row=1, column=0, sticky='ew', pady=(10, 0))
+
+        footer = ttk.Frame(s, padding=(20, 4, 20, 14)); footer.grid(row=3, column=0, sticky='ew'); footer.columnconfigure(0, weight=1)
+        s.msg = ttk.Label(footer, text='Choose a JSON deck to begin.', wraplength=760, justify='left')
+        s.msg.grid(row=0, column=0, sticky='w')
+        s.progress = ttk.Progressbar(footer, mode='determinate', maximum=100)
+        s.progress.grid(row=1, column=0, sticky='ew', pady=(6, 4))
+        s.log_toggle = ttk.Button(footer, text='Show build log', command=s.toggle_log)
+        s.log_toggle.grid(row=2, column=0, sticky='w', pady=(2, 0))
+        s.log = scrolledtext.ScrolledText(footer, height=7, state='disabled', font=('Consolas', 9))
+        s.log_visible = False
+
         for v in (s.json, s.tpl, s.pal): v.trace_add('write', lambda *_: s.changed())
         s.tts_provider.trace_add('write', lambda *_: s.switch_tts_provider())
         s.cv.bind('<Button-1>', s.click); s.cv.bind('<Configure>', lambda e: s.draw())
         s.switch_tts_provider(); s.changed(); s.after(100, s.poll)
 
     def switch_tts_provider(s):
-        for w in (s.ke_label, s.ke, s.show_key, s.save_key, s.voice_label, s.voice_entry, s.model_label, s.model_entry):
-            w.grid_remove()
-        for w in (s.edge_voice_label, s.edge_voice_box):
-            w.grid_remove()
-        for w in (s.gemini_voice_label, s.gemini_voice_box, s.gemini_model_label, s.gemini_model_entry, s.gemini_style_label, s.gemini_style_box):
-            w.grid_remove()
+        fields = (s.ke_label, s.ke, s.show_key, s.save_key, s.voice_label, s.voice_entry, s.model_label, s.model_entry,
+                  s.edge_voice_label, s.edge_voice_box, s.gemini_voice_label, s.gemini_voice_box,
+                  s.gemini_model_label, s.gemini_model_entry, s.gemini_style_label, s.gemini_style_box)
+        for w in fields: w.grid_remove()
+        def pair(label, control, row):
+            label.grid(row=row, column=0, sticky='w', padx=(0, 10), pady=4)
+            control.grid(row=row, column=1, sticky='ew', pady=4)
         if s.tts_provider.get() == 'ElevenLabs':
             s.ke_label.config(text='ElevenLabs API key')
             s.ke.config(textvariable=s.key)
-            s.ke_label.grid(); s.ke.grid(); s.show_key.grid(); s.save_key.grid()
-            s.voice_label.grid(); s.voice_entry.grid()
-            s.model_label.grid(); s.model_entry.grid()
+            pair(s.ke_label, s.ke, 0)
+            s.show_key.grid(row=1, column=1, sticky='w', pady=3)
+            s.save_key.grid(row=1, column=2, sticky='e', padx=(8, 0))
+            pair(s.voice_label, s.voice_entry, 2)
+            pair(s.model_label, s.model_entry, 3)
         elif s.tts_provider.get() == 'Gemini':
             s.ke_label.config(text='Gemini API key')
             s.ke.config(textvariable=s.gemini_key)
-            s.ke_label.grid(); s.ke.grid(); s.show_key.grid(); s.save_key.grid()
-            s.gemini_voice_label.grid(); s.gemini_voice_box.grid()
-            s.gemini_model_label.grid(); s.gemini_model_entry.grid()
-            s.gemini_style_label.grid(); s.gemini_style_box.grid()
+            pair(s.ke_label, s.ke, 0)
+            s.show_key.grid(row=1, column=1, sticky='w', pady=3)
+            s.save_key.grid(row=1, column=2, sticky='e', padx=(8, 0))
+            pair(s.gemini_voice_label, s.gemini_voice_box, 2)
+            pair(s.gemini_model_label, s.gemini_model_entry, 3)
+            pair(s.gemini_style_label, s.gemini_style_box, 4)
         else:
-            s.edge_voice_label.grid(); s.edge_voice_box.grid()
+            pair(s.edge_voice_label, s.edge_voice_box, 0)
+
+    def toggle_advanced(s):
+        if s.advanced_open.get(): s.advanced_frame.grid(row=2, column=0, sticky='ew', pady=(0, 8))
+        else: s.advanced_frame.grid_remove()
+
+    def toggle_log(s):
+        s.log_visible = not s.log_visible
+        if s.log_visible:
+            s.log.grid(row=3, column=0, sticky='ew', pady=(6, 0))
+            s.log_toggle.config(text='Hide build log')
+        else:
+            s.log.grid_remove()
+            s.log_toggle.config(text='Show build log')
 
     def store_api_key(s):
         provider = 'elevenlabs' if s.tts_provider.get() == 'ElevenLabs' else 'gemini'
@@ -153,9 +238,17 @@ class App(tk.Tk):
         ok = deck is not None
         s.go.config(state='normal' if ok else 'disabled'); s.vb.config(state='normal' if ok and not s.busy else 'disabled')
         s.preview.config(state='normal' if ok else 'disabled')
-        if validation_error: s.msg.config(text=validation_error)
-        elif not ok: s.msg.config(text='Choose a JSON file to begin.')
-        elif s.msg.cget('text').startswith('Deck validation failed:'): s.msg.config(text='Deck is valid.')
+        if validation_error:
+            s.source_hint.config(text='Deck could not be loaded. Check the JSON file and its contents.', foreground='#b54747')
+            if not s.busy: s.msg.config(text='Deck validation failed: ' + validation_error)
+        elif not ok:
+            s.source_hint.config(text='Choose a JSON deck to enable the build options.', foreground='#666')
+            if not s.busy: s.msg.config(text='Choose a JSON deck to begin.')
+        else:
+            s.source_hint.config(text='%s · %d slides ready' % (deck.get('title') or Path(s.json.get().strip()).name, len(deck['slides'])), foreground='#347a54')
+            if not s.busy:
+                s.progress['value'] = 0
+                s.msg.config(text='Deck ready. Choose HTML deck or Narrated video.')
         if ok:
             p = Path(s.json.get().strip())
             if not s.out.get(): s.out.set(str(B.default_output_path(p, '.html')))
@@ -177,8 +270,10 @@ class App(tk.Tk):
         p = filedialog.asksaveasfilename(defaultextension=ext, filetypes=[(name, '*' + ext)])
         if p: var.set(p)
     def generate(s):
+        s.progress['value'] = 0; s.msg.config(text='Building HTML deck…'); s.update_idletasks()
         try: o = B.build(s.json.get().strip(), s.out.get().strip() or None, s.tpl.get(), s.pname(), s.over, s.format.get())
-        except Exception as e: messagebox.showerror('Could not generate', str(e)); return
+        except Exception as e: s.msg.config(text='HTML deck generation failed.'); messagebox.showerror('Could not generate', str(e)); return
+        s.progress['value'] = 100
         s.msg.config(text='Created ' + str(o))
         if s.open.get(): webbrowser.open(Path(o).resolve().as_uri())
 
@@ -299,7 +394,9 @@ class App(tk.Tk):
                  tts_provider=tts_provider, gemini_style=gemini_style, format=s.format.get(), jobs=jobs)
         s.busy = True; s.vb.config(state='disabled'); s.progress_phase = 'preparing'; s.progress_plan = None
         s.progress_audio_done = set(); s.progress_video_done = set(); s.progress_started = time.monotonic()
-        s.progress['value'] = 0; s.msg.config(text='Preparing video…'); s.put('--- start ---')
+        s.progress['value'] = 0; s.msg.config(text='Preparing video…')
+        s.log.config(state='normal'); s.log.delete('1.0', 'end'); s.log.config(state='disabled'); s.put('--- start ---')
+        if not s.log_visible: s.toggle_log()
         threading.Thread(target=s.work, args=(a,), daemon=True).start()
     def work(s, a):
         try: o = P.run(log=lambda m: s.q.put(('log', m)), **a); s.q.put(('done', str(o)))
